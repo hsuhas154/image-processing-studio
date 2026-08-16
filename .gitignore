@@ -142,3 +142,6 @@ results/*
 # Exception: track the .gitkeep files so the empty folders are pushed
 !data/.gitkeep
 !results/.gitkeep
+
+*:Zone.Identifier
+*Zone.Identifier*
