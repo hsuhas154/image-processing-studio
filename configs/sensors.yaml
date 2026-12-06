@@ -1,0 +1,42 @@
+# Sensor definitions used to locate PAN and MS files inside a delivered product folder and to
+# name the multispectral bands in the order they are stored on disk.
+#
+# Band order sources (DIM_*.XML product metadata):
+#   SPOT 6       MS file stores B2 (red), B1 (green), B0 (blue), B3 (NIR).
+#   Pleiades Neo MS is split into an RGB file (R, G, B) and an NED file (NIR, RE, DB).
+# Both products store top-of-atmosphere reflectance scaled by 10000 as uint16, with 0 = nodata.
+
+sensors:
+  spot6:
+    description: "SPOT 6, 1.5 m panchromatic and 6 m four-band multispectral"
+    pan:
+      pattern: "**/IMG_SPOT6_P_*_R1C1.JP2"
+      bands: [pan]
+    ms:
+      - pattern: "**/IMG_SPOT6_MS_*_R1C1.JP2"
+        bands: [red, green, blue, nir]
+    ratio: 4
+    pan_resolution_m: 1.5
+    ms_resolution_m: 6.0
+    reflectance_scale: 10000.0
+    nodata: 0.0
+    true_color: [red, green, blue]
+    false_color: [nir, red, green]
+
+  pleiades_neo:
+    description: "Pleiades Neo, 0.3 m panchromatic and 1.2 m six-band multispectral"
+    pan:
+      pattern: "**/IMG_PNEO*_PAN_*_R1C1.JP2"
+      bands: [pan]
+    ms:
+      - pattern: "**/IMG_PNEO*_MS-FS_*_RGB_R1C1.JP2"
+        bands: [red, green, blue]
+      - pattern: "**/IMG_PNEO*_MS-FS_*_NED_R1C1.JP2"
+        bands: [nir, red_edge, deep_blue]
+    ratio: 4
+    pan_resolution_m: 0.3
+    ms_resolution_m: 1.2
+    reflectance_scale: 10000.0
+    nodata: 0.0
+    true_color: [red, green, blue]
+    false_color: [nir, red, green]
