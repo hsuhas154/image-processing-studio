@@ -1,0 +1,38 @@
+import numpy as np
+import pytest
+
+from ipstudio.core.types import Raster
+from ipstudio.visualization.display import composite, percentile_stretch, to_uint8
+
+
+def test_stretch_maps_percentiles_to_unit_range(rng):
+    img = rng.uniform(100, 4000, size=(50, 40))
+    out = percentile_stretch(img, 2, 98)
+    assert out.min() == 0.0 and out.max() == 1.0
+    assert np.mean(out == 0.0) == pytest.approx(0.02, abs=0.01)
+
+
+def test_shared_stretch_keeps_band_ratios():
+    img = np.stack([np.linspace(0, 100, 100).reshape(10, 10)] * 2, axis=2)
+    img[:, :, 1] *= 0.5
+    out = percentile_stretch(img, 0, 100, per_band=False)
+    np.testing.assert_allclose(out[:, :, 1], out[:, :, 0] * 0.5)
+
+
+def test_nodata_excluded_and_black():
+    img = np.full((10, 10), 500.0)
+    img[:, 5:] = np.arange(50).reshape(10, 5) + 1000
+    img[0, 0] = 0.0
+    out = percentile_stretch(img, 0, 100, nodata=0.0)
+    assert out[0, 0] == 0.0 and out.max() == 1.0
+
+
+def test_composite_and_uint8():
+    data = np.zeros((4, 4, 4))
+    data[:, :, 3] = np.arange(16).reshape(4, 4)
+    raster = Raster(data, ("red", "green", "blue", "nir"))
+    fcc = composite(raster, ("nir", "red", "green"), low=0, high=100)
+    assert fcc.shape == (4, 4, 3) and fcc[:, :, 0].max() == 1.0
+    assert to_uint8(np.array([0.0, 0.5, 1.0])).tolist() == [0, 128, 255]
+    with pytest.raises(ValueError, match="low must be < high"):
+        percentile_stretch(data, 50, 50)
