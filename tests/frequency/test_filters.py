@@ -1,6 +1,6 @@
 import numpy as np
 import pytest
-from core.filters import (
+from ipstudio.frequency.frequency_filters import (
     radial_lowpass_mask, gaussian_lowpass_mask, butterworth_lowpass_mask,
     build_lowpass_mask, _distance_grid
 )

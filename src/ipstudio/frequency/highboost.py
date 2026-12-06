@@ -17,7 +17,7 @@ Notes:
 
 from typing import Tuple, Optional
 import numpy as np
-from core import filters
+from ipstudio.frequency import frequency_filters as filters
 
 def compose_highboost_mask(L: np.ndarray, r: float) -> np.ndarray:
     """

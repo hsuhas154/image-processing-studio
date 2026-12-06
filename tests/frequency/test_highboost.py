@@ -1,7 +1,7 @@
 # test/test_highboost.py
 import numpy as np
 import pytest
-from core.highboost import compose_highboost_mask, compose_highboost_from_mask_params
+from ipstudio.frequency.highboost import compose_highboost_mask, compose_highboost_from_mask_params
 
 def test_highboost_r_validation():
     L = np.zeros((8, 8))

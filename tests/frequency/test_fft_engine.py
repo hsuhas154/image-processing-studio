@@ -1,6 +1,6 @@
 import numpy as np
 import pytest
-from core.fft_engine import (
+from ipstudio.frequency.fft_engine import (
     compute_fft, compute_ifft, fft_shift, ifft_shift, magnitude_spectrum
 )
 

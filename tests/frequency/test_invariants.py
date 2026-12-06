@@ -1,7 +1,7 @@
 import numpy as np
-from core.highboost import compose_highboost_mask
-from core.filters import build_lowpass_mask
-from core.fft_engine import compute_fft, fft_shift
+from ipstudio.frequency.highboost import compose_highboost_mask
+from ipstudio.frequency.frequency_filters import build_lowpass_mask
+from ipstudio.frequency.fft_engine import compute_fft, fft_shift
 
 def test_Hb_monotonicity():
     L = np.random.rand(64,64)

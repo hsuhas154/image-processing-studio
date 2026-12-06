@@ -1,6 +1,6 @@
 import numpy as np
-from core.color_processing import process_grayscale, process_color_rgb
-from core.filters import build_lowpass_mask
+from ipstudio.frequency.color_processing import process_grayscale, process_color_rgb
+from ipstudio.frequency.frequency_filters import build_lowpass_mask
 
 def test_pipeline_constant_image():
     img = np.full((64,64), 150, dtype=np.uint8)

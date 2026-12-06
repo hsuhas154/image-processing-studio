@@ -28,7 +28,7 @@ from typing import Callable, Dict, Optional, Tuple, Any
 import numpy as np
 
 from .fft_engine import compute_fft, compute_ifft, fft_shift, ifft_shift, magnitude_spectrum
-from . import filters
+from . import frequency_filters as filters
 from .highboost import compose_highboost_mask, compose_highboost_from_mask_params
 
 # --- sRGB helpers (same as previous implementations) ---

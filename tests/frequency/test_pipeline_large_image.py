@@ -1,6 +1,6 @@
 # test/test_pipeline_large_image.py
 import numpy as np
-from core.color_processing import process_grayscale
+from ipstudio.frequency.color_processing import process_grayscale
 
 def test_large_pipeline():
     img = (np.random.rand(512,512)*255).astype(np.uint8)

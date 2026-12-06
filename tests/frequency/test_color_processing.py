@@ -1,8 +1,8 @@
 # test/test_color_processing.py
 import numpy as np
 import pytest
-from core import filters
-from core.color_processing import process_grayscale, process_color_rgb, srgb_to_linear, linear_to_srgb
+from ipstudio.frequency import frequency_filters as filters
+from ipstudio.frequency.color_processing import process_grayscale, process_color_rgb, srgb_to_linear, linear_to_srgb
 
 def test_r_validation_grayscale():
     img = np.zeros((16, 16), dtype=np.uint8)
