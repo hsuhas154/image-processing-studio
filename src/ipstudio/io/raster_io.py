@@ -18,11 +18,23 @@ import numpy as np
 import rasterio
 from affine import Affine
 from rasterio.errors import NotGeoreferencedWarning
+from rasterio.io import MemoryFile
 from rasterio.windows import Window
 
 from ipstudio.core.types import Raster
 
-__all__ = ["PixelWindow", "RasterInfo", "describe_raster", "read_raster", "write_geotiff"]
+__all__ = [
+    "RASTER_EXTENSIONS",
+    "PixelWindow",
+    "RasterInfo",
+    "describe_raster",
+    "read_raster",
+    "read_raster_bytes",
+    "write_geotiff",
+]
+
+#: File types read through GDAL rather than OpenCV (any band count, georeferencing kept).
+RASTER_EXTENSIONS = (".tif", ".tiff", ".jp2")
 
 #: ``(row_off, col_off, height, width)`` in pixels.
 PixelWindow = tuple[int, int, int, int]
@@ -114,6 +126,28 @@ def read_raster(
             attrs={"source": str(path), **(attrs or {})},
         )
     return raster
+
+
+def read_raster_bytes(content: bytes, name: str = "<upload>") -> Raster:
+    """Read a whole raster from in-memory file contents (for example an app upload).
+
+    Unlike :func:`ipstudio.io.image_io.decode_image`, this keeps every band (multispectral
+    GeoTIFFs often have 4 to 13) and the georeferencing.
+    """
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", NotGeoreferencedWarning)
+        with MemoryFile(content) as memfile, memfile.open() as src:
+            indexes = list(range(1, src.count + 1))
+            data = src.read().astype(np.float64)
+            return Raster(
+                data=data[0] if data.shape[0] == 1 else np.moveaxis(data, 0, -1),
+                band_names=tuple(_default_band_names(src.descriptions, indexes)),
+                nodata=src.nodata,
+                transform=src.transform,
+                crs=src.crs.to_string() if src.crs else None,
+                source_dtype=src.dtypes[0],
+                attrs={"source": name},
+            )
 
 
 def write_geotiff(

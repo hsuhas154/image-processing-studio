@@ -4,11 +4,11 @@ Examples
 --------
 Scene-centre tile of the SPOT 6 product (256 x 256 MS, 1024 x 1024 PAN)::
 
-    python scripts/make_tiles.py --sensor spot6 --product-dir data/raw/spot6_la_crau_2024
+    python scripts/make_tiles.py --sensor spot6_7 --product-dir data/raw/spot6_la_crau_2024
 
 Five random tiles with a fixed seed::
 
-    python scripts/make_tiles.py --sensor spot6 --product-dir data/raw/spot6_la_crau_2024 \\
+    python scripts/make_tiles.py --sensor spot6_7 --product-dir data/raw/spot6_la_crau_2024 \\
         --random 5 --seed 7
 
 Tiles are written to ``data/processed/<sensor>/`` as ``<name>_pan.tif``, ``<name>_ms.tif``

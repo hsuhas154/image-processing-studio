@@ -1,42 +1,164 @@
-# Sensor definitions used to locate PAN and MS files inside a delivered product folder and to
-# name the multispectral bands in the order they are stored on disk.
+# Sensor definitions.
 #
-# Band order sources (DIM_*.XML product metadata):
-#   SPOT 6       MS file stores B2 (red), B1 (green), B0 (blue), B3 (NIR).
-#   Pleiades Neo MS is split into an RGB file (R, G, B) and an NED file (NIR, RE, DB).
-# Both products store top-of-atmosphere reflectance scaled by 10000 as uint16, with 0 = nodata.
+# Each sensor describes a product with a high-resolution component (a native PAN band, or a
+# synthetic PAN computed from high-resolution bands) and a low-resolution multispectral (MS)
+# component, plus how digital numbers convert to reflectance. Band names must come from the
+# canonical vocabulary in src/ipstudio/io/sensors.py; `ids` are the product's own band
+# identifiers, used to look up radiometric coefficients in its metadata file.
+#
+# Only single-tile products are supported directly (files ending in R1C1 for Airbus products).
 
 sensors:
-  spot6:
-    description: "SPOT 6, 1.5 m panchromatic and 6 m four-band multispectral"
+  # Airbus SPOT 6 / SPOT 7. MS file stores B2 (red), B1 (green), B0 (blue), B3 (NIR),
+  # as listed in the DIM_*.XML metadata. Values are reflectance x 10000.
+  spot6_7:
+    description: "SPOT 6/7: 1.5 m panchromatic, 6 m four-band multispectral"
     pan:
-      pattern: "**/IMG_SPOT6_P_*_R1C1.JP2"
+      pattern: "**/IMG_SPOT[67]_P_*_R1C1.JP2"
       bands: [pan]
     ms:
-      - pattern: "**/IMG_SPOT6_MS_*_R1C1.JP2"
+      - pattern: "**/IMG_SPOT[67]_MS_*_R1C1.JP2"
         bands: [red, green, blue, nir]
+        ids: [B2, B1, B0, B3]
     ratio: 4
     pan_resolution_m: 1.5
     ms_resolution_m: 6.0
-    reflectance_scale: 10000.0
+    radiometry: {method: fixed, gain: 1.0e-4, offset: 0.0}
     nodata: 0.0
     true_color: [red, green, blue]
     false_color: [nir, red, green]
 
+  # Airbus Pleiades Neo 3/4. MS is split into an RGB file and an NED file (NIR, red edge,
+  # deep blue). Values are reflectance x 10000.
   pleiades_neo:
-    description: "Pleiades Neo, 0.3 m panchromatic and 1.2 m six-band multispectral"
+    description: "Pleiades Neo: 0.3 m panchromatic, 1.2 m six-band multispectral"
     pan:
       pattern: "**/IMG_PNEO*_PAN_*_R1C1.JP2"
       bands: [pan]
     ms:
       - pattern: "**/IMG_PNEO*_MS-FS_*_RGB_R1C1.JP2"
         bands: [red, green, blue]
+        ids: [R, G, B]
       - pattern: "**/IMG_PNEO*_MS-FS_*_NED_R1C1.JP2"
         bands: [nir, red_edge, deep_blue]
+        ids: [NIR, RE, DB]
     ratio: 4
     pan_resolution_m: 0.3
     ms_resolution_m: 1.2
-    reflectance_scale: 10000.0
+    radiometry: {method: fixed, gain: 1.0e-4, offset: 0.0}
     nodata: 0.0
     true_color: [red, green, blue]
     false_color: [nir, red, green]
+
+  # Landsat 8 / Landsat 9 OLI, Collection 2 Level-1 (Level-2 products have no PAN band).
+  # One GeoTIFF per band; band 8 is the 15 m PAN (503-676 nm, it does not cover the NIR).
+  landsat8_9_oli:
+    description: "Landsat 8/9 OLI Collection 2 Level-1: 15 m panchromatic, 30 m multispectral"
+    pan:
+      pattern: "**/L[CO]0[89]_L1*_B8.TIF"
+      bands: [pan]
+      ids: ["8"]
+    ms:
+      - {pattern: "**/L[CO]0[89]_L1*_B1.TIF", bands: [coastal], ids: ["1"]}
+      - {pattern: "**/L[CO]0[89]_L1*_B2.TIF", bands: [blue], ids: ["2"]}
+      - {pattern: "**/L[CO]0[89]_L1*_B3.TIF", bands: [green], ids: ["3"]}
+      - {pattern: "**/L[CO]0[89]_L1*_B4.TIF", bands: [red], ids: ["4"]}
+      - {pattern: "**/L[CO]0[89]_L1*_B5.TIF", bands: [nir], ids: ["5"]}
+      - {pattern: "**/L[CO]0[89]_L1*_B6.TIF", bands: [swir1], ids: ["6"]}
+      - {pattern: "**/L[CO]0[89]_L1*_B7.TIF", bands: [swir2], ids: ["7"]}
+    ratio: 2
+    pan_resolution_m: 15.0
+    ms_resolution_m: 30.0
+    radiometry: {method: landsat_mtl, metadata_pattern: "**/L[CO]0[89]_L1*_MTL.txt"}
+    nodata: 0.0
+    true_color: [red, green, blue]
+    false_color: [nir, red, green]
+
+  # Landsat 7 ETM+, Collection 2 Level-1. PAN (band 8) spans 520-900 nm, including the NIR.
+  # Scenes after 2003-05-31 have scan-line-corrector gaps (stored as nodata).
+  landsat7_etm:
+    description: "Landsat 7 ETM+ Collection 2 Level-1: 15 m panchromatic, 30 m multispectral"
+    pan:
+      pattern: "**/LE07_L1*_B8.TIF"
+      bands: [pan]
+      ids: ["8"]
+    ms:
+      - {pattern: "**/LE07_L1*_B1.TIF", bands: [blue], ids: ["1"]}
+      - {pattern: "**/LE07_L1*_B2.TIF", bands: [green], ids: ["2"]}
+      - {pattern: "**/LE07_L1*_B3.TIF", bands: [red], ids: ["3"]}
+      - {pattern: "**/LE07_L1*_B4.TIF", bands: [nir], ids: ["4"]}
+      - {pattern: "**/LE07_L1*_B5.TIF", bands: [swir1], ids: ["5"]}
+      - {pattern: "**/LE07_L1*_B7.TIF", bands: [swir2], ids: ["7"]}
+    ratio: 2
+    pan_resolution_m: 15.0
+    ms_resolution_m: 30.0
+    radiometry: {method: landsat_mtl, metadata_pattern: "**/LE07_L1*_MTL.txt"}
+    nodata: 0.0
+    true_color: [red, green, blue]
+    false_color: [nir, red, green]
+
+  # Sentinel-2 MSI Level-1C (SAFE folder). No PAN band: the 10 m bands form a synthetic PAN
+  # and the 20 m bands are the ones to sharpen. Composites are drawn from the 10 m bands.
+  sentinel2_l1c:
+    description: "Sentinel-2 L1C: 10 m bands (synthetic PAN) sharpen the 20 m bands"
+    pan_synthesis:
+      files:
+        - {pattern: "**/IMG_DATA/*_B02.jp2", bands: [blue], ids: [B02]}
+        - {pattern: "**/IMG_DATA/*_B03.jp2", bands: [green], ids: [B03]}
+        - {pattern: "**/IMG_DATA/*_B04.jp2", bands: [red], ids: [B04]}
+        - {pattern: "**/IMG_DATA/*_B08.jp2", bands: [nir], ids: [B08]}
+    ms:
+      - {pattern: "**/IMG_DATA/*_B05.jp2", bands: [red_edge1], ids: [B05]}
+      - {pattern: "**/IMG_DATA/*_B06.jp2", bands: [red_edge2], ids: [B06]}
+      - {pattern: "**/IMG_DATA/*_B07.jp2", bands: [red_edge3], ids: [B07]}
+      - {pattern: "**/IMG_DATA/*_B8A.jp2", bands: [nir_narrow], ids: [B8A]}
+      - {pattern: "**/IMG_DATA/*_B11.jp2", bands: [swir1], ids: [B11]}
+      - {pattern: "**/IMG_DATA/*_B12.jp2", bands: [swir2], ids: [B12]}
+    ratio: 2
+    pan_resolution_m: 10.0
+    ms_resolution_m: 20.0
+    radiometry: {method: sentinel2_mtd, metadata_pattern: "**/MTD_MSIL1C.xml"}
+    nodata: 0.0
+    true_color: [red, green, blue]
+    false_color: [nir, red, green]
+
+  # Sentinel-2 MSI Level-2A (SAFE folder, bottom-of-atmosphere reflectance).
+  sentinel2_l2a:
+    description: "Sentinel-2 L2A: 10 m bands (synthetic PAN) sharpen the 20 m bands"
+    pan_synthesis:
+      files:
+        - {pattern: "**/IMG_DATA/R10m/*_B02_10m.jp2", bands: [blue], ids: [B02]}
+        - {pattern: "**/IMG_DATA/R10m/*_B03_10m.jp2", bands: [green], ids: [B03]}
+        - {pattern: "**/IMG_DATA/R10m/*_B04_10m.jp2", bands: [red], ids: [B04]}
+        - {pattern: "**/IMG_DATA/R10m/*_B08_10m.jp2", bands: [nir], ids: [B08]}
+    ms:
+      - {pattern: "**/IMG_DATA/R20m/*_B05_20m.jp2", bands: [red_edge1], ids: [B05]}
+      - {pattern: "**/IMG_DATA/R20m/*_B06_20m.jp2", bands: [red_edge2], ids: [B06]}
+      - {pattern: "**/IMG_DATA/R20m/*_B07_20m.jp2", bands: [red_edge3], ids: [B07]}
+      - {pattern: "**/IMG_DATA/R20m/*_B8A_20m.jp2", bands: [nir_narrow], ids: [B8A]}
+      - {pattern: "**/IMG_DATA/R20m/*_B11_20m.jp2", bands: [swir1], ids: [B11]}
+      - {pattern: "**/IMG_DATA/R20m/*_B12_20m.jp2", bands: [swir2], ids: [B12]}
+    ratio: 2
+    pan_resolution_m: 10.0
+    ms_resolution_m: 20.0
+    radiometry: {method: sentinel2_mtd, metadata_pattern: "**/MTD_MSIL2A.xml"}
+    nodata: 0.0
+    true_color: [red, green, blue]
+    false_color: [nir, red, green]
+
+# Template for any other PAN + MS product delivered as GeoTIFF or JP2 files
+# (for example WorldView, GeoEye, Pleiades 1A/1B, Gaofen, Cartosat). Copy it under `sensors:`,
+# set the patterns, the band order from the product metadata, the resolutions and radiometry.
+#
+#  my_sensor:
+#    description: "..."
+#    pan: {pattern: "**/*_PAN*.TIF", bands: [pan]}
+#    ms:
+#      - {pattern: "**/*_MUL*.TIF", bands: [blue, green, red, nir]}
+#    ratio: 4
+#    pan_resolution_m: 0.5
+#    ms_resolution_m: 2.0
+#    radiometry: {method: fixed, gain: 1.0, offset: 0.0}
+#    nodata: 0.0
+#    true_color: [red, green, blue]
+#    false_color: [nir, red, green]

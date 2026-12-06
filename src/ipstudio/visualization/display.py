@@ -74,9 +74,9 @@ def composite(raster: Raster, bands: Sequence[str], **stretch_kwargs: float | bo
     """Build a stretched 3-band composite (true or false colour) from named bands."""
     if len(bands) != 3:
         raise ValueError(f"A composite needs exactly 3 bands; got {list(bands)}.")
-    selected = raster.select(list(bands))
+    stacked = np.stack([raster.band(name) for name in bands], axis=2)  # repeats allowed
     stretch_kwargs.setdefault("nodata", raster.nodata)
-    return percentile_stretch(selected.data, **stretch_kwargs)
+    return percentile_stretch(stacked, **stretch_kwargs)
 
 
 def to_uint8(image01: np.ndarray) -> np.ndarray:

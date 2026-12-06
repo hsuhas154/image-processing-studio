@@ -4,7 +4,7 @@ from affine import Affine
 
 from ipstudio.core.types import Raster
 from ipstudio.io.raster_io import write_geotiff
-from ipstudio.io.sensors import BandFile, SensorSpec
+from ipstudio.io.sensors import BandFile, Radiometry, SensorSpec
 from ipstudio.io.tiling import (
     center_window,
     load_tile_pair,
@@ -27,7 +27,7 @@ SENSOR = SensorSpec(
     ratio=4,
     pan_resolution_m=1.5,
     ms_resolution_m=6.0,
-    reflectance_scale=10000.0,
+    radiometry=Radiometry(gain=1e-4),
     true_color=("red", "green", "blue"),
     false_color=("nir", "red", "green"),
     nodata=0.0,
@@ -83,7 +83,7 @@ def test_read_save_load_round_trip(product, tmp_path):
 
 def test_ratio_mismatch_rejected(product):
     root, _, _ = product
-    wrong = SensorSpec(**{**SENSOR.__dict__, "ratio": 2})
+    wrong = SensorSpec(**{**SENSOR.__dict__, "ratio": 2, "ms_resolution_m": 3.0})
     with pytest.raises(ValueError, match="ratio"):
         read_tile_pair(root, "synthetic", wrong, (0, 0, 4, 4))
 

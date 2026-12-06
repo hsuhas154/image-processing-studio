@@ -12,6 +12,8 @@ import streamlit as st
 from ipstudio.core.paths import PROCESSED_DIR
 from ipstudio.core.types import Raster
 from ipstudio.io.image_io import SUPPORTED_EXTENSIONS, decode_image
+from ipstudio.io.metadata import reflectance
+from ipstudio.io.raster_io import RASTER_EXTENSIONS, read_raster_bytes
 from ipstudio.io.tiling import TilePair, load_tile_pair
 
 __all__ = [
@@ -47,6 +49,8 @@ def _load_tile_pair(folder: str, name: str) -> TilePair:
 
 @st.cache_data(show_spinner="Decoding image...")
 def _decode_upload(content: bytes, name: str) -> Raster:
+    if Path(name).suffix.lower() in RASTER_EXTENSIONS:
+        return read_raster_bytes(content, name)
     array = decode_image(content, source=name)
     names = ("gray",) if array.ndim == 2 else ("red", "green", "blue")
     return Raster(
@@ -65,7 +69,8 @@ def select_image_source() -> ImageSource | None:
             key = st.selectbox("Tile pair", list(tiles))
             folder, name = tiles[key]
             return ImageSource(label=key, tile_pair=_load_tile_pair(str(folder), name))
-        upload = st.file_uploader("Image file", type=[e.lstrip(".") for e in SUPPORTED_EXTENSIONS])
+        extensions = sorted({e.lstrip(".") for e in (*SUPPORTED_EXTENSIONS, *RASTER_EXTENSIONS)})
+        upload = st.file_uploader("Image or raster file", type=extensions)
         if not tiles:
             st.caption("No tile pairs found. Create some with `scripts/make_tiles.py`.")
         if upload is None:
@@ -81,13 +86,18 @@ def image_grid(items: list[tuple[str, np.ndarray]], columns: int = 3) -> None:
             col.image(np.clip(image, 0.0, 1.0), caption=caption, width="stretch")
 
 
-def band_statistics(raster: Raster, scale: float | None = None) -> pd.DataFrame:
-    """Per-band statistics table; ``scale`` adds a column converted to physical units."""
+def band_statistics(raster: Raster) -> pd.DataFrame:
+    """Per-band statistics of valid pixels; adds mean reflectance when coefficients are known."""
     data = raster.data if raster.data.ndim == 3 else raster.data[:, :, None]
+    valid_mask = np.ones(data.shape[:2], dtype=bool)
+    if raster.nodata is not None:
+        valid_mask = ~np.all(data == raster.nodata, axis=2)
+    refl = reflectance(raster) if raster.attrs.get("radiometry") else None
+    if refl is not None and refl.ndim == 2:
+        refl = refl[:, :, None]
     rows = []
     for index, name in enumerate(raster.band_names):
-        band = data[:, :, index]
-        valid = band[band != raster.nodata] if raster.nodata is not None else band.ravel()
+        valid = data[:, :, index][valid_mask]
         row = {
             "band": name,
             "min": valid.min(),
@@ -97,7 +107,7 @@ def band_statistics(raster: Raster, scale: float | None = None) -> pd.DataFrame:
             "max": valid.max(),
             "std": valid.std(),
         }
-        if scale:
-            row["mean reflectance"] = valid.mean() / scale
+        if refl is not None:
+            row["mean reflectance"] = refl[:, :, index][valid_mask].mean()
         rows.append(row)
     return pd.DataFrame(rows).set_index("band")
