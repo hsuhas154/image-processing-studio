@@ -23,6 +23,17 @@ conda env create -f environment.yml
 conda activate image-processing-studio
 ```
 
+## Preparing data
+
+Satellite products are not part of the repository. Place them under `data/raw/` and cut
+co-located PAN/MS tiles as described in [data/README.md](data/README.md).
+
+## Running the app
+
+```bash
+streamlit run src/ipstudio/app/main.py
+```
+
 ## Running the tests
 
 ```bash
