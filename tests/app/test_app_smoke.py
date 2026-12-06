@@ -23,3 +23,14 @@ def test_data_explorer_renders_without_input():
     app = AppTest.from_function(page, default_timeout=30).run()
     assert not app.exception
     assert app.title[0].value == "Data Explorer"
+
+
+def test_scene_browser_renders():
+    def page():
+        from ipstudio.app.views import scene_browser
+
+        scene_browser.render()
+
+    app = AppTest.from_function(page, default_timeout=120).run()
+    assert not app.exception
+    assert app.title[0].value == "Scene Browser"

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from ipstudio.app.views import data_explorer, home
+from ipstudio.app.views import data_explorer, home, scene_browser
 
 
 def main() -> None:
@@ -20,6 +20,7 @@ def main() -> None:
             st.Page(home.render, title="Home", url_path="home", default=True),
         ],
         "Data": [
+            st.Page(scene_browser.render, title="Scene Browser", url_path="scenes"),
             st.Page(data_explorer.render, title="Data Explorer", url_path="data"),
         ],
     }

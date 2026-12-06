@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -9,12 +10,14 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from ipstudio.core.paths import PROCESSED_DIR
+from ipstudio.core.paths import CONFIG_DIR, PROCESSED_DIR
 from ipstudio.core.types import Raster
 from ipstudio.io.image_io import SUPPORTED_EXTENSIONS, decode_image
 from ipstudio.io.metadata import reflectance
 from ipstudio.io.raster_io import RASTER_EXTENSIONS, read_raster_bytes
+from ipstudio.io.sensors import load_sensors
 from ipstudio.io.tiling import TilePair, load_tile_pair
+from ipstudio.visualization.display import composite, percentile_stretch
 
 __all__ = [
     "ImageSource",
@@ -22,6 +25,7 @@ __all__ = [
     "image_grid",
     "list_tile_pairs",
     "select_image_source",
+    "show_tile_pair",
 ]
 
 
@@ -111,3 +115,45 @@ def band_statistics(raster: Raster) -> pd.DataFrame:
             row["mean reflectance"] = refl[:, :, index][valid_mask].mean()
         rows.append(row)
     return pd.DataFrame(rows).set_index("band")
+
+
+def _composite_from(
+    pair: TilePair, bands: Sequence[str], low: float, high: float
+) -> np.ndarray | None:
+    """Composite from the MS bands, or from the high-resolution bands if it needs them."""
+    for raster in (pair.ms, pair.hr_bands):
+        if raster is not None and set(bands) <= set(raster.band_names):
+            return composite(raster, bands, low=low, high=high)
+    return None
+
+
+def show_tile_pair(pair: TilePair, low: float = 2.0, high: float = 98.0) -> None:
+    """Show PAN, true and false colour composites, band statistics and grid alignment."""
+    sensor = load_sensors(CONFIG_DIR / "sensors.yaml").get(pair.sensor)
+    pan, ms = pair.pan, pair.ms
+    pan_label = "Synthetic PAN" if pair.has_synthetic_pan else "PAN"
+    st.markdown(
+        f"**Sensor:** `{pair.sensor}` &nbsp; **{pan_label}:** {pan.width} x {pan.height} &nbsp; "
+        f"**MS:** {ms.width} x {ms.height} x {ms.n_bands} &nbsp; **Ratio:** {pair.ratio}"
+    )
+    items = [(pan_label, percentile_stretch(pan.data, low, high, nodata=pan.nodata))]
+    if sensor is not None:
+        for label, bands in (
+            ("True colour", sensor.true_color),
+            ("False colour", sensor.false_color),
+        ):
+            image = _composite_from(pair, bands, low, high)
+            if image is not None:
+                items.append((f"{label} {tuple(bands)}", image))
+    image_grid(items, columns=3)
+
+    st.subheader("Band statistics (digital numbers)")
+    st.dataframe(band_statistics(ms), width="stretch")
+    if pair.hr_bands is not None:
+        st.dataframe(band_statistics(pair.hr_bands), width="stretch")
+    st.dataframe(band_statistics(pan), width="stretch")
+    dx, dy = pair.ms_center_offset_pan_px
+    st.caption(
+        f"MS pixel centres sit at ({dx:+.2f}, {dy:+.2f}) PAN pixels from an edge-aligned grid. "
+        "Pan-sharpening compensates for this offset when interpolating MS onto the PAN grid."
+    )

@@ -67,3 +67,21 @@ def test_sentinel2_old_baseline_without_offsets(tmp_path, rng):
     make_sentinel2(tmp_path, rng, offsets=False)
     coeffs = resolve_radiometry(tmp_path, SENSORS["sentinel2_l1c"])
     assert coeffs["blue"].offset == 0.0 and coeffs["blue"].gain == pytest.approx(1e-4)
+
+
+def test_discovery_and_whole_scene_preview(tmp_path, rng):
+    from ipstudio.io.overview import discover_products, scene_overview
+
+    make_sentinel2(tmp_path / "s2_scene", rng, level="L2A")
+    make_landsat_l1(tmp_path / "landsat_scene", rng)
+    (tmp_path / "unrelated").mkdir()
+    found = discover_products(tmp_path, SENSORS)
+    assert found == {"landsat_scene": "landsat8_9_oli", "s2_scene": "sentinel2_l2a"}
+
+    sensor = SENSORS["sentinel2_l2a"]
+    preview = scene_overview(tmp_path / "s2_scene", sensor, sensor.true_color, max_size=20)
+    assert preview.band_names == ("red", "green", "blue") and max(preview.data.shape[:2]) <= 20
+    swir = scene_overview(tmp_path / "s2_scene", sensor, ["swir2", "nir_narrow", "red_edge1"])
+    assert swir.data.shape == (30, 32, 3)  # 20 m grid, smaller than max_size
+    with pytest.raises(ValueError, match="resolution group"):
+        scene_overview(tmp_path / "s2_scene", sensor, ["red", "swir1", "green"])
