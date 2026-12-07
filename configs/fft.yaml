@@ -1,0 +1,10 @@
+# Engine-wide settings for frequency-domain processing.
+# All frequencies are in cycles per pixel (0.5 = Nyquist along an axis).
+
+tolerance: 1.0e-3        # fraction of a kernel's absolute mass allowed outside its reach
+max_reach: 1024          # cap on padding / block halo for non-local (ideal) filters
+representation: luminance  # colour images: filter luma only (luminance) or every band (per_band)
+display_max_side: 1600   # longest side of images sent to the browser (display only)
+notch_guard: 0.02        # ignore spectral peaks closer than this to DC
+notch_threshold: 6.0     # peak score in robust standard deviations
+notch_radius: 0.02       # default notch radius

@@ -55,12 +55,14 @@ from ipstudio.frequency.frequency_filters import (
     FilterSpec,
     Transfer,
     apply_transfer,
+    filter_reach,
     smooth_part_reach,
 )
 from ipstudio.io.color import rgb_to_ycbcr, ycbcr_to_rgb
 
 __all__ = [
     "EmphasisFilter",
+    "LaplacianSharpening",
     "Representation",
     "enhance",
     "highboost",
@@ -212,3 +214,32 @@ def laplacian_sharpening_transfer(
     if amount < 0:
         raise ValueError(f"amount must be >= 0; got {amount}.")
     return 1.0 - amount * laplacian_transfer(shape, discrete=discrete)
+
+
+@dataclass(frozen=True)
+class LaplacianSharpening:
+    """Frequency-domain Laplacian sharpening ``H = 1 - c * H_laplacian``.
+
+    The discrete form is exactly the 3 x 3 stencil (reach 1 pixel). The continuous form
+    ``1 + c 4 pi^2 D^2`` is the textbook expression; its spatial kernel decays slowly, so its
+    reach is only approximate.
+    """
+
+    amount: float = 1.0
+    discrete: bool = True
+
+    def __post_init__(self) -> None:
+        if self.amount < 0:
+            raise ValueError(f"amount must be >= 0; got {self.amount}.")
+
+    def transfer(self, shape: tuple[int, int]) -> np.ndarray:
+        """Transfer function on the unshifted FFT grid."""
+        return laplacian_sharpening_transfer(shape, self.amount, discrete=self.discrete)
+
+    def reach(self, tolerance: float = 1e-3) -> int:
+        """Return the padding and halo width (1 for the discrete stencil)."""
+        if self.discrete:
+            return 1
+        return filter_reach(
+            lambda s: laplacian_transfer(s, discrete=False), 0.25, tolerance=tolerance
+        )[0]

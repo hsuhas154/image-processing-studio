@@ -136,6 +136,10 @@ class FilterSpec:
         """Transfer function on the unshifted FFT grid of an ``M x N`` image."""
         return self.response(radial_frequency(shape))
 
+    def reach(self, tolerance: float = 1e-3) -> int:
+        """Return the padding and halo width (kernel reach of the smooth part)."""
+        return smooth_part_reach(self, tolerance=tolerance)[0]
+
     def index_units(self, shape: tuple[int, int]) -> tuple[float, float]:
         """Cutoff expressed in frequency-index units (``D0 = cutoff * size``) along each axis.
 

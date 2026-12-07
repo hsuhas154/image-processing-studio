@@ -1,0 +1,71 @@
+# Frequency-domain filter presets. Cutoffs, band widths and notch radii are in cycles per
+# pixel, so a preset means the same filter on a small tile and on a full scene. For an image of
+# N pixels the textbook cutoff in frequency-index units is D0 = cutoff * N.
+
+presets:
+  gaussian_lowpass:
+    type: filter
+    description: "Smoothing without ringing"
+    kind: lowpass
+    family: gaussian
+    cutoff: 0.08
+
+  butterworth_lowpass:
+    type: filter
+    description: "Sharper cut-off than Gaussian; mild ringing that grows with the order"
+    kind: lowpass
+    family: butterworth
+    cutoff: 0.08
+    order: 2
+
+  ideal_lowpass:
+    type: filter
+    description: "Reference brick-wall filter: strong ringing (Gibbs), not local"
+    kind: lowpass
+    family: ideal
+    cutoff: 0.08
+
+  gaussian_highpass:
+    type: filter
+    description: "Edges and fine detail only"
+    kind: highpass
+    family: gaussian
+    cutoff: 0.05
+
+  butterworth_bandreject:
+    type: filter
+    description: "Suppress a ring of frequencies (for example a periodic pattern at any angle)"
+    kind: bandreject
+    family: butterworth
+    cutoff: 0.2
+    width: 0.04
+    order: 2
+
+  highboost_gaussian:
+    type: highboost
+    description: "High-boost A = 2 (unsharp masking), Gaussian high-pass, DC gain 1"
+    family: gaussian
+    cutoff: 0.08
+    boost: 2.0
+
+  highboost_butterworth_strong:
+    type: highboost
+    description: "High-boost A = 3 with a Butterworth high-pass"
+    family: butterworth
+    cutoff: 0.06
+    order: 2
+    boost: 3.0
+
+  emphasis_butterworth:
+    type: emphasis
+    description: "High-frequency emphasis k1 = 0.5, k2 = 2 (darkens flat areas, boosts edges)"
+    family: butterworth
+    cutoff: 0.05
+    order: 2
+    k1: 0.5
+    k2: 2.0
+
+  laplacian_sharpen:
+    type: laplacian
+    description: "Frequency-domain equivalent of the 3 x 3 Laplacian sharpening stencil"
+    amount: 0.5
