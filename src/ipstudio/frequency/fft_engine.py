@@ -1,57 +1,210 @@
-'''
-FFT engine helpers.
+r"""Two-dimensional discrete Fourier transform: reference implementations and production path.
 
-Functions:
-- compute_fft: compute 2D FFT of a single-channel image (returns complex array)
-- compute_ifft: inverse FFT, returns real part
-- fft_shift / ifft_shift: wrappers around np.fft.fftshift / ifftshift
-- magnitude_spectrum: log-scaled magnitude for visualization
-'''
+The 2-D DFT of an ``M x N`` image and its inverse are
+
+.. math::
+
+    F(u, v) = \sum_{x=0}^{M-1} \sum_{y=0}^{N-1} f(x, y)\, e^{-j 2\pi (ux/M + vy/N)},
+    \qquad
+    f(x, y) = \frac{1}{MN} \sum_{u=0}^{M-1} \sum_{v=0}^{N-1} F(u, v)\, e^{j 2\pi (ux/M + vy/N)}.
+
+Three implementations are provided:
+
+* :func:`dft2_naive`: the definition written as matrix products ``W_M f W_N`` with
+  ``W_K[k, n] = exp(-j 2 pi k n / K)``. Cost ``O(MN(M + N))``; for teaching and tests.
+* :func:`fft2_radix2`: recursive radix-2 Cooley-Tukey FFT applied separably along rows and
+  columns, ``O(MN log(MN))``; power-of-two sizes only. Shows where the speed-up comes from.
+* :func:`fft2` / :func:`ifft2`: the production path on NumPy's pocketfft (any size).
+
+Frequency conventions
+---------------------
+Spectra are kept in **unshifted** order (DC at index ``[0, 0]``, as returned by the FFT) for all
+computation. Frequencies are expressed in **cycles per pixel** (``numpy.fft.fftfreq`` order,
+range ``[-0.5, 0.5)``), so a filter defined by a cutoff such as ``0.05`` cycles/pixel means the
+same thing for a 512-pixel tile and a 40,000-pixel scene. Shifting DC to the centre
+(:func:`center`) is done only for display. Building masks on the same unshifted grid as the
+spectrum makes the half-pixel centring error of the earlier implementation impossible.
+"""
+
+from __future__ import annotations
 
 import numpy as np
-import warnings
-from typing import Tuple, Optional
 
-def compute_fft(image: np.ndarray) -> np.ndarray:
-    """
-    Compute 2D FFT of an image (single channel, 2D object).
-    Raises ValueError for non-2D inputs.
-    """
-    if image.ndim != 2:
-        raise ValueError("compute_fft expects a 2D grayscale array.")
-    return np.fft.fft2(image)
+from ipstudio.core.validation import as_float_image, ensure_2d
 
-def compute_ifft(F: np.ndarray, imag_tol: float = 1e-9, suppress_warning: bool = True) -> np.ndarray:
-    """
-    Compute inverse 2D FFT and return real part.
-    Warns if imaginary part is larger than imag_tol.
-    """
-    if F.ndim != 2:
-        raise ValueError("compute_ifft expects a 2D frequency-domain array.")
-    img_back = np.fft.ifft2(F)
-    imag_max = float(np.max(np.abs(np.imag(img_back))))
-    if not suppress_warning and imag_max > imag_tol:
-        warnings.warn(
-            f"Inverse FFT has non-negligible imaginary component (max abs = {imag_max}). "
-            "Returning real part but consider checking your frequency-domain input.",
-            RuntimeWarning
-        )
-    return np.real(img_back)
+__all__ = [
+    "center",
+    "dft2_naive",
+    "dft_matrix",
+    "fft2",
+    "fft2_radix2",
+    "fft_radix2",
+    "frequency_grid",
+    "idft2_naive",
+    "ifft2",
+    "log_magnitude",
+    "magnitude",
+    "pad_reflect",
+    "phase",
+    "power_spectrum",
+    "radial_frequency",
+    "uncenter",
+]
 
-def fft_shift(F: np.ndarray) -> np.ndarray:
-    """Shift zero-frequency to center (wrapper)."""
-    return np.fft.fftshift(F)
 
-def ifft_shift(Fs: np.ndarray) -> np.ndarray:
-    """Inverse shift (center -> origin) (wrapper)."""
-    return np.fft.ifftshift(Fs)
+# --------------------------------------------------------------------------- reference DFT
 
-def magnitude_spectrum(F: np.ndarray, log: bool = True, eps: float = 1e-8) -> np.ndarray:
+
+def dft_matrix(n: int, *, inverse: bool = False) -> np.ndarray:
+    """Return the ``n x n`` DFT matrix ``W[k, m] = exp(-j 2 pi k m / n)`` (``+j`` if inverse)."""
+    k = np.arange(n)
+    sign = 1.0 if inverse else -1.0
+    return np.exp(sign * 2j * np.pi * np.outer(k, k) / n)
+
+
+def dft2_naive(image: np.ndarray) -> np.ndarray:
+    """2-D DFT straight from the definition, as ``W_M f W_N``.
+
+    Separability of the kernel ``exp(-j 2 pi (ux/M + vy/N))`` turns the double sum into a
+    1-D DFT along columns (``W_M f``) followed by a 1-D DFT along rows (``... W_N``).
     """
-    Return magnitude spectrum for visualization.
-    If log is True, returns log1p(abs(F)+eps).
+    f = ensure_2d(np.asarray(image), "image")
+    m, n = f.shape
+    return dft_matrix(m) @ f @ dft_matrix(n)
+
+
+def idft2_naive(spectrum: np.ndarray) -> np.ndarray:
+    """Inverse of :func:`dft2_naive`: ``(1 / MN) conj(W_M) F conj(W_N)`` (complex result)."""
+    spectrum = np.asarray(spectrum)
+    m, n = spectrum.shape
+    return dft_matrix(m, inverse=True) @ spectrum @ dft_matrix(n, inverse=True) / (m * n)
+
+
+# --------------------------------------------------------------------------- radix-2 FFT
+
+
+def fft_radix2(x: np.ndarray) -> np.ndarray:
+    r"""Radix-2 decimation-in-time FFT along the last axis (length must be a power of two).
+
+    The DFT of length ``N`` splits into the DFTs of the even- and odd-indexed samples:
+
+    .. math::
+
+        X[k] = E[k] + W_N^k O[k], \quad X[k + N/2] = E[k] - W_N^k O[k],
+        \quad W_N = e^{-j 2\pi / N},
+
+    applied recursively, giving ``log2 N`` levels of ``N`` operations each. Leading axes are
+    processed in parallel (vectorized), so the function also transforms every row of an image.
     """
-    mag = np.abs(F)
-    if log:
-        return np.log1p(mag + eps)
-    return mag
+    x = np.asarray(x, dtype=np.complex128)
+    n = x.shape[-1]
+    if n == 0 or n & (n - 1):
+        raise ValueError(f"fft_radix2 needs a power-of-two length; got {n}.")
+    if n == 1:
+        return x.copy()
+    even = fft_radix2(x[..., 0::2])
+    odd = fft_radix2(x[..., 1::2])
+    twiddle = np.exp(-2j * np.pi * np.arange(n // 2) / n) * odd
+    return np.concatenate([even + twiddle, even - twiddle], axis=-1)
+
+
+def fft2_radix2(image: np.ndarray) -> np.ndarray:
+    """2-D FFT by separability: radix-2 FFT of every row, then of every column."""
+    f = ensure_2d(np.asarray(image), "image")
+    rows = fft_radix2(f)
+    return fft_radix2(rows.T).T
+
+
+# --------------------------------------------------------------------------- production path
+
+
+def fft2(image: np.ndarray) -> np.ndarray:
+    """2-D FFT of a single-band image (unshifted, DC at ``[0, 0]``)."""
+    return np.fft.fft2(ensure_2d(as_float_image(image), "image"))
+
+
+def ifft2(spectrum: np.ndarray, *, real: bool = True) -> np.ndarray:
+    """Inverse 2-D FFT. With ``real=True`` the (round-off level) imaginary part is dropped.
+
+    Dropping it is only legitimate when the spectrum is Hermitian, which every filter in this
+    package guarantees (``H(u, v) = H(-u, -v)`` on the unshifted grid); tests check that the
+    discarded part is at round-off level.
+    """
+    result = np.fft.ifft2(np.asarray(spectrum))
+    return result.real if real else result
+
+
+def center(spectrum: np.ndarray) -> np.ndarray:
+    """Move the DC term to the centre for display (``fftshift``)."""
+    return np.fft.fftshift(spectrum, axes=(0, 1))
+
+
+def uncenter(spectrum: np.ndarray) -> np.ndarray:
+    """Inverse of :func:`center` (``ifftshift``)."""
+    return np.fft.ifftshift(spectrum, axes=(0, 1))
+
+
+def magnitude(spectrum: np.ndarray) -> np.ndarray:
+    """Magnitude ``|F(u, v)|``."""
+    return np.abs(spectrum)
+
+
+def phase(spectrum: np.ndarray) -> np.ndarray:
+    """Phase angle ``arg F(u, v)`` in radians, in ``(-pi, pi]``."""
+    return np.angle(spectrum)
+
+
+def power_spectrum(spectrum: np.ndarray) -> np.ndarray:
+    """Power spectrum ``|F(u, v)|^2``."""
+    return np.abs(spectrum) ** 2
+
+
+def log_magnitude(spectrum: np.ndarray) -> np.ndarray:
+    """``log(1 + |F|)``: compresses the dynamic range so that weak high frequencies are visible.
+
+    The DC term of an image is typically ``10^4`` to ``10^6`` times larger than its
+    high-frequency coefficients; a linear display would show a single bright dot.
+    """
+    return np.log1p(np.abs(spectrum))
+
+
+# --------------------------------------------------------------------------- frequency grids
+
+
+def frequency_grid(shape: tuple[int, int]) -> tuple[np.ndarray, np.ndarray]:
+    """Vertical and horizontal frequencies in cycles per pixel on the unshifted FFT grid.
+
+    Returns
+    -------
+    fu, fv : np.ndarray
+        Broadcastable arrays of shape ``(M, 1)`` and ``(1, N)`` with values in ``[-0.5, 0.5)``.
+    """
+    m, n = (int(s) for s in shape)
+    return np.fft.fftfreq(m)[:, None], np.fft.fftfreq(n)[None, :]
+
+
+def radial_frequency(shape: tuple[int, int]) -> np.ndarray:
+    """Distance from DC, ``D(u, v) = sqrt(fu^2 + fv^2)``, in cycles per pixel.
+
+    Using cycles per pixel on both axes keeps the distance isotropic for non-square images,
+    whereas a distance in frequency-index units (``sqrt(u^2 + v^2)``) stretches circles into
+    ellipses whenever ``M != N``. ``D`` is symmetric, ``D(u, v) = D(-u, -v)``, by construction.
+    """
+    fu, fv = frequency_grid(shape)
+    return np.hypot(fu, fv)
+
+
+def pad_reflect(image: np.ndarray, pad: int) -> np.ndarray:
+    """Reflect-pad ``pad`` pixels on each side of the two spatial axes.
+
+    Multiplying spectra is *circular* convolution: without padding, a filter's response near
+    one edge wraps around and mixes in pixels from the opposite edge. Padding by at least the
+    filter's reach turns it into linear convolution over the original pixels; reflection (rather
+    than zeros) avoids introducing an artificial dark frame whose edges would ring.
+    """
+    if pad < 0:
+        raise ValueError(f"pad must be >= 0; got {pad}.")
+    if pad == 0:
+        return image
+    widths = [(pad, pad), (pad, pad)] + [(0, 0)] * (image.ndim - 2)
+    return np.pad(image, widths, mode="symmetric")
