@@ -1,0 +1,98 @@
+import numpy as np
+import pytest
+
+from ipstudio.core.blocks import process_array
+from ipstudio.frequency.frequency_filters import FilterSpec, apply_transfer
+from ipstudio.frequency.notch import NotchFilter, PeriodicPeak, detect_periodic_peaks
+
+N = 256
+STRIPES = [(0.0, 32 / N), (40 / N, 24 / N)]  # vertical stripes (period 8 px) and a diagonal
+
+
+@pytest.fixture
+def striped(rng):
+    smooth = FilterSpec("lowpass", "gaussian", 0.05).transfer
+    scene = apply_transfer(rng.normal(size=(N, N)) * 50, smooth) + 1000
+    scene += rng.normal(size=(N, N)) * 2  # sensor noise floor
+    y, x = np.mgrid[:N, :N]
+    noise = sum(6 * np.cos(2 * np.pi * (fu * y + fv * x)) for fu, fv in STRIPES)
+    return scene, noise
+
+
+def component_power(image, fu, fv):
+    y, x = np.mgrid[: image.shape[0], : image.shape[1]]
+    return abs(np.sum((image - image.mean()) * np.exp(-2j * np.pi * (fu * y + fv * x)))) ** 2
+
+
+def test_detects_injected_stripes(striped):
+    scene, noise = striped
+    peaks = detect_periodic_peaks(scene + noise)
+    found = {(round(p.fu * N), round(p.fv * N)) for p in peaks}
+    assert {(0, 32), (40, 24)} <= found
+    assert len(peaks) == 2  # nothing spurious in a smooth scene
+    assert min(p.period_pixels for p in peaks) == pytest.approx(N / np.hypot(40, 24))
+    assert detect_periodic_peaks(scene) == []
+
+
+def test_notch_filter_is_exact_without_leakage(striped):
+    """Bin-exact stripes, no padding: the notch removes them to round-off level."""
+    scene, noise = striped
+    cleaned = NotchFilter(tuple(STRIPES), radius=0.02).transfer((N, N))
+    out = apply_transfer(scene + noise, lambda shape: cleaned)
+    for fu, fv in STRIPES:
+        assert (
+            10 * np.log10(component_power(scene + noise, fu, fv) / component_power(out, fu, fv))
+            > 100
+        )
+
+
+@pytest.mark.parametrize(
+    "stripes", [STRIPES, [(0.0, 1 / 7.3), (0.151, 0.093)]], ids=["bin-exact", "off-bin"]
+)
+def test_detect_and_remove_with_padding(rng, striped, stripes):
+    """The realistic path: detect, then filter with reflect padding (as block processing does)."""
+    scene, _ = striped
+    y, x = np.mgrid[:N, :N]
+    noise = sum(6 * np.cos(2 * np.pi * (fu * y + fv * x)) for fu, fv in stripes)
+    noisy = scene + noise
+    peaks = detect_periodic_peaks(noisy)
+    assert len(peaks) == len(stripes)
+    cleaned = NotchFilter.from_peaks(peaks, radius=0.02).apply(noisy)
+    for fu, fv in stripes:
+        gain = component_power(noisy, fu, fv) / component_power(cleaned, fu, fv)
+        assert 10 * np.log10(gain) > 25
+    residual_db = 20 * np.log10(
+        np.sqrt(np.mean(noise**2)) / np.sqrt(np.mean((cleaned - scene) ** 2))
+    )
+    assert residual_db > 15  # total stripe error reduced more than 30-fold in power
+
+
+def test_notch_pass_isolates_the_pattern_and_is_symmetric(striped):
+    scene, noise = striped
+    reject = NotchFilter(tuple(STRIPES), radius=0.01)
+    passing = NotchFilter(tuple(STRIPES), radius=0.01, kind="pass")
+    h = reject.transfer((N, N))
+    np.testing.assert_allclose(h + passing.transfer((N, N)), 1.0)
+    idx = (-np.arange(N)) % N
+    np.testing.assert_allclose(h, h[idx][:, idx], atol=1e-15)
+    pattern = passing.apply(scene + noise)
+    assert np.corrcoef(pattern.ravel(), noise.ravel())[0, 1] > 0.95
+
+
+def test_notch_full_scene_operation(striped):
+    scene, noise = striped
+    notch = NotchFilter(tuple(STRIPES), radius=0.02)
+    op = notch.operation()
+    whole = apply_transfer(scene + noise, notch.transfer, pad=op.halo)
+    blocked = process_array(scene + noise, op, block_size=100, workers=2)
+    assert np.abs(blocked - whole).max() < 2e-3 * np.abs(whole).max()
+
+
+def test_validation():
+    with pytest.raises(ValueError, match="at least one"):
+        NotchFilter((), radius=0.01)
+    with pytest.raises(ValueError, match="outside"):
+        NotchFilter(((0.7, 0.0),), radius=0.01)
+    with pytest.raises(ValueError, match="radius"):
+        NotchFilter(((0.1, 0.0),), radius=0.0)
+    assert PeriodicPeak(0.0, 0.25, 9.0).period_pixels == 4.0
