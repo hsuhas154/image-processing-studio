@@ -153,3 +153,35 @@ def test_nothing_to_filter_still_shows_image_and_spectrum():
     assert len(app.columns) >= 3  # original, spectrum and the reading guide
     assert any("Reading the spectrum" in m.value for m in app.markdown)
     assert any("Spectrum:" in c.value for c in app.caption)
+
+
+def test_fitted_interference_removal_controls_and_table():
+    def page():
+        import numpy as np
+
+        from ipstudio.app.views.frequency_domain import _notch_controls, _show_peaks
+        from ipstudio.core.paths import CONFIG_DIR
+        from ipstudio.frequency.presets import load_fft_settings
+
+        y, x = np.mgrid[:600, :800]
+        rng = np.random.default_rng(0)
+        image = (
+            120
+            + rng.normal(size=(600, 800)) * 3
+            + 30 * np.cos(2 * np.pi * 0.0174 * y + 0.7)
+            + 8 * np.cos(2 * np.pi * 0.0521 * x)
+        )
+        settings = load_fft_settings(CONFIG_DIR / "fft.yaml")
+        operation = _notch_controls(image, settings, "synthetic", "per_band")
+        _show_peaks(__import__("streamlit").session_state["notch_peaks"], operation)
+
+    app = AppTest.from_function(page, default_timeout=120).run()
+    assert not app.exception
+    assert [r.value for r in app.sidebar.radio if r.label == "Removal method"] == [
+        "Fitted sinusoids, optimum weighting"
+    ]
+    selector = next(m for m in app.sidebar.multiselect if m.label == "Peaks to remove")
+    assert len(selector.value) >= 2  # both stripe patterns, selected by default
+    assert app.dataframe  # the peaks table
+    selector.set_value(selector.value[:1]).run()  # deselecting refits without error
+    assert not app.exception

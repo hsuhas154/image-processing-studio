@@ -34,7 +34,8 @@ def test_detects_injected_stripes(striped):
     found = {(round(p.fu * N), round(p.fv * N)) for p in peaks}
     assert {(0, 32), (40, 24)} <= found
     assert len(peaks) == 2  # nothing spurious in a smooth scene
-    assert min(p.period_pixels for p in peaks) == pytest.approx(N / np.hypot(40, 24))
+    # Sub-bin refinement moves the estimate by a small fraction of a bin.
+    assert min(p.period_pixels for p in peaks) == pytest.approx(N / np.hypot(40, 24), rel=1e-3)
     assert detect_periodic_peaks(scene) == []
 
 
@@ -152,3 +153,41 @@ def test_analysis_amplitude_chooses_exact_or_averaged(rng):
     assert how == "averaged over 3 tiles of 300 px (Hann-windowed, Welch)"
     with pytest.raises(ValueError):
         analysis_amplitude(rng.normal(size=(64, 64, 3)))
+
+
+def test_low_frequency_stripes_next_to_scene_ridges(rng):
+    """Stripes tens of pixels apart sit close to DC, among the scene's strongest structures.
+
+    A ring-wide background is dominated there by the axes and edge ridges of the scene and hid
+    such stripes; the local (CFAR) background finds them.
+    """
+    smooth = FilterSpec("lowpass", "gaussian", 0.01).transfer
+    scene = apply_transfer(rng.normal(size=(720, 960)), smooth)
+    scene = 128 + 100 * scene / np.abs(scene).max()
+    scene[300:, 200:700] -= 60  # a large dark block: strong axis ridges near DC
+    y = np.arange(720)[:, None]
+    noisy = scene + 40 * np.cos(2 * np.pi * 0.0174 * y)
+    # A deliberately hard case: the block's straight edges put a strong ridge exactly on the
+    # stripes' axis. The stripes score about 4.9 here (3.4 with a ring-wide background).
+    peaks = detect_periodic_peaks(noisy, threshold=4.5)
+    assert peaks and peaks[0].origin == "A"
+    assert (peaks[0].fu, peaks[0].fv) == pytest.approx((0.0174, 0.0), abs=5e-4)
+    assert detect_periodic_peaks(scene, threshold=4.5) == []
+
+
+def test_product_labels():
+    from ipstudio.frequency.notch import _combination
+
+    assert _combination((2, -1), ["A", "B"]) == "2A - B"
+    assert _combination((1, 1, 0), ["A", "B", "C"]) == "A + B"
+    assert _combination((0, 3), ["A", "B"]) == "3B"
+
+
+def test_notch_radius_is_capped_clear_of_dc():
+    near = NotchFilter(((0.0174, 0.0), (0.0, 0.25)), radius=0.02)
+    assert near.radii() == pytest.approx((0.0174 / 4, 0.02))
+    h = near.transfer((720, 960))
+    assert h[0, 0] > 0.999  # the mean brightness is kept
+    assert near.reach() >= NotchFilter(((0.0, 0.25),), radius=0.02).reach()
+    with pytest.raises(ValueError, match="DC"):
+        NotchFilter(((0.0, 0.0),), radius=0.01)

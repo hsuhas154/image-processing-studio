@@ -27,8 +27,10 @@ black boxes.
   Cutoffs are in cycles per pixel, so a filter means the same on a tile and on a full scene.
 * High-boost `H = 1 + (A - 1) H_hp` (brightness preserved), high-frequency emphasis
   `k1 + k2 H_hp`, and Laplacian sharpening; colour images are sharpened on luminance.
-* Automatic detection of periodic noise and notch removal; phase correlation for sub-pixel
-  translation between images.
+* Periodic-noise removal: automatic detection of spectral spikes against their local
+  background (including harmonics and mixing products of clipped noise), then either notch
+  filtering or optimum notch filtering with fitted sinusoids, which stays clean up to the
+  borders. Phase correlation for sub-pixel translation between images.
 
 **Full scenes** (`ipstudio.core.blocks`, `ipstudio.io.block_io`)
 

@@ -5,6 +5,6 @@ tolerance: 1.0e-3        # fraction of a kernel's absolute mass allowed outside 
 max_reach: 1024          # cap on padding / block halo for non-local (ideal) filters
 representation: luminance  # colour images: filter luma only (luminance) or every band (per_band)
 display_max_side: 1600   # longest side of images sent to the browser (display only)
-notch_guard: 0.02        # ignore spectral peaks closer than this to DC
-notch_threshold: 6.0     # peak score in robust standard deviations
-notch_radius: 0.02       # default notch radius
+notch_guard: 0.008       # ignore spectral peaks closer than this to DC
+notch_threshold: 4.0     # peak score in robust standard deviations (local background)
+notch_radius: 0.005      # default notch radius (capped at 1/4 of the distance to DC)

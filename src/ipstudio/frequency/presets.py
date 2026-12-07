@@ -32,6 +32,7 @@ from ipstudio.frequency.highboost import (
     Representation,
     enhance,
 )
+from ipstudio.frequency.interference import InterferenceRemoval
 from ipstudio.frequency.notch import NotchFilter
 
 __all__ = [
@@ -109,9 +110,9 @@ class FFTSettings:
     max_reach: int = 1024
     representation: Representation = "luminance"
     display_max_side: int = 1600
-    notch_guard: float = 0.02
-    notch_threshold: float = 6.0
-    notch_radius: float = 0.02
+    notch_guard: float = 0.008
+    notch_threshold: float = 4.0
+    notch_radius: float = 0.005
 
 
 def load_presets(path: str | Path) -> dict[str, FrequencyPreset]:
@@ -150,6 +151,8 @@ def to_block_operation(
     ``pad=0`` disables padding (whole-image demonstrations of circular wrap-around only; a
     blocked run then has no halo and seams would show).
     """
+    if isinstance(operation, InterferenceRemoval):
+        return operation.operation()  # evaluates its model up to the borders; no FFT padding
     reach = operation.reach(tolerance)
     padding = reach if pad is None else int(pad)
     return BlockOperation(

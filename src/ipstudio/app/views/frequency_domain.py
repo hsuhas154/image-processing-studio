@@ -27,7 +27,8 @@ from ipstudio.core.types import Raster
 from ipstudio.frequency.fft_engine import analysis_amplitude
 from ipstudio.frequency.frequency_filters import FilterSpec, smooth_part_reach
 from ipstudio.frequency.highboost import EmphasisFilter, LaplacianSharpening
-from ipstudio.frequency.notch import NotchFilter, detect_periodic_peaks
+from ipstudio.frequency.interference import InterferenceRemoval, remove_interference
+from ipstudio.frequency.notch import NotchFilter, PeriodicPeak, detect_periodic_peaks
 from ipstudio.frequency.presets import (
     FFTSettings,
     FrequencyOperation,
@@ -101,12 +102,13 @@ def render() -> None:
     )
     image = selection.raster.data
 
-    operation, representation = _sidebar_controls(image, settings)
+    operation, representation = _sidebar_controls(image, settings, selection.key)
     if operation is None:  # notch filtering found nothing to remove
         _show_input_only(image, representation, settings)
         return
     reach = operation.reach(settings.tolerance)
-    pad_by_reach = st.sidebar.checkbox(
+    # The fitted-sinusoid removal evaluates its model exactly up to the borders: no padding.
+    pad_by_reach = isinstance(operation, InterferenceRemoval) or st.sidebar.checkbox(
         "Pad by the filter's reach",
         value=True,
         help="Without padding, the FFT treats the image as periodic and opposite edges leak "
@@ -157,7 +159,7 @@ def _choose_component(pair: TilePair, label: str) -> Selection:
 
 
 def _sidebar_controls(
-    image: np.ndarray, settings: FFTSettings
+    image: np.ndarray, settings: FFTSettings, image_key: str
 ) -> tuple[FrequencyOperation | None, str]:
     """Operation and parameter widgets; returns the configured operation."""
     sb = st.sidebar
@@ -177,32 +179,7 @@ def _sidebar_controls(
         amount = sb.slider("Amount c", 0.0, 2.0, 0.5, 0.05)
         return LaplacianSharpening(amount), representation
     if name.startswith("Notch"):
-        radius = sb.slider(
-            "Notch radius (cycles/pixel)",
-            0.005,
-            0.1,
-            settings.notch_radius,
-            0.005,
-            format=FREQUENCY_FORMAT,
-        )
-        threshold = sb.slider(
-            "Detection threshold (robust sigma)", 3.0, 15.0, settings.notch_threshold, 0.5
-        )
-        peaks = detect_periodic_peaks(
-            image,
-            guard=settings.notch_guard,
-            threshold=threshold,
-            tile=WELCH_TILE,
-            band=_analysis_band_fn(image, representation),
-        )
-        st.session_state["notch_peaks"] = peaks
-        if not peaks:
-            st.success(
-                f"No periodic-noise peaks detected at threshold {threshold:g}; nothing to "
-                "remove. Below are the image and the spectrum the detector examined."
-            )
-            return None, representation
-        return NotchFilter.from_peaks(peaks, radius=radius), representation
+        return _notch_controls(image, settings, image_key, representation), representation
 
     family = sb.selectbox("Family", ["gaussian", "butterworth", "ideal"])
     order = sb.slider("Butterworth order n", 1, 10, 2) if family == "butterworth" else 2
@@ -281,7 +258,15 @@ def _show_summary(
     height, width = image.shape[:2]
     cols = st.columns(4)
     cols[0].metric("Image size", f"{width} x {height}")
-    cols[1].metric("Kernel reach (padding)", f"{reach} px")
+    if isinstance(operation, InterferenceRemoval):
+        cols[1].metric(
+            "Weight window",
+            f"{operation.window} px",
+            help="Neighbourhood of the optimum weights: at least one period of the slowest "
+            "component. Blocks overlap by half of it.",
+        )
+    else:
+        cols[1].metric("Kernel reach (padding)", f"{reach} px")
     if isinstance(operation, (FilterSpec, EmphasisFilter)):
         spec = operation if isinstance(operation, FilterSpec) else operation.highpass
         d0_rows, d0_cols = spec.index_units(image.shape[:2])
@@ -293,8 +278,8 @@ def _show_summary(
         )
         local = smooth_part_reach(spec, tolerance=settings.tolerance)[1]
         cols[3].metric("Kernel is local", "yes" if local else "no (ringing tails)")
-    elif isinstance(operation, NotchFilter):
-        cols[2].metric("Notch pairs removed", len(operation.centers))
+    elif isinstance(operation, (NotchFilter, InterferenceRemoval)):
+        cols[2].metric("Periodic components removed", len(operation.centers))
 
     acting, label = _acting_period(operation)
     visible = finest_visible_period(width, PANEL_WIDTH_PX)
@@ -328,6 +313,117 @@ def _show_summary(
         )
 
 
+REMOVAL_METHODS = ("Fitted sinusoids, optimum weighting", "Notch filter")
+
+
+def _notch_controls(
+    image: np.ndarray, settings: FFTSettings, image_key: str, representation: str
+) -> FrequencyOperation | None:
+    """Detect periodic noise, let the user choose peaks and method; ``None`` if nothing to do."""
+    sb = st.sidebar
+    method = sb.radio(
+        "Removal method",
+        REMOVAL_METHODS,
+        help="Fitted sinusoids: least-squares sinusoids at the detected frequencies, "
+        "subtracted with locally optimal weights (optimum notch filtering). Exact up to the "
+        "borders and adapts where the image is clipped. Notch filter: zeroes small discs "
+        "around the peaks in the spectrum.",
+    )
+    radius = sb.slider(
+        "Notch radius (cycles/pixel)",
+        0.002,
+        0.05,
+        settings.notch_radius,
+        0.001,
+        format=FREQUENCY_FORMAT,
+        help="Each notch is capped at a quarter of its distance from the centre of the "
+        "spectrum, so no notch dims the image's mean brightness. With fitted sinusoids the "
+        "radius only affects the notch panels drawn for reference.",
+    )
+    threshold = sb.slider(
+        "Detection threshold (robust sigma)", 3.0, 15.0, settings.notch_threshold, 0.5
+    )
+    peaks = detect_periodic_peaks(
+        image,
+        guard=settings.notch_guard,
+        threshold=threshold,
+        tile=WELCH_TILE,
+        band=_analysis_band_fn(image, representation),
+    )
+    st.session_state["notch_peaks"] = peaks
+    if not peaks:
+        st.success(
+            f"No periodic-noise peaks detected at threshold {threshold:g}; nothing to "
+            "remove. Below are the image and the spectrum the detector examined."
+        )
+        return None
+    labels = {_peak_label(p): p for p in peaks}
+    chosen = sb.multiselect(
+        "Peaks to remove",
+        list(labels),
+        default=list(labels),
+        help="Letters are peaks found directly; combinations such as 2A - B are harmonics "
+        "and mixing products that appear when the noise is clipped. Deselect a peak that "
+        "belongs to the scene (crop rows, building facades).",
+    )
+    st.session_state["notch_selected"] = chosen
+    selected = [labels[label] for label in chosen]
+    if not selected:
+        st.info("No peaks selected; nothing to remove.")
+        return None
+    if method == REMOVAL_METHODS[1]:
+        return NotchFilter.from_peaks(selected, radius=radius)
+    return _fitted_removal(image, selected, radius, f"{image_key}|{selected!r}|{radius}")
+
+
+def _fitted_removal(
+    image: np.ndarray, peaks: list[PeriodicPeak], radius: float, signature: str
+) -> InterferenceRemoval:
+    """Fit the interference once per image and selection (two passes over the image)."""
+    cached = st.session_state.get("interference_fit")
+    if cached is None or cached[0] != signature:
+        with st.spinner("Fitting the periodic noise..."):
+            cached = (signature, remove_interference(image, peaks, radius=radius))
+        st.session_state["interference_fit"] = cached
+    return cached[1]
+
+
+def _peak_label(peak: PeriodicPeak) -> str:
+    return f"{peak.origin} ({peak.period_pixels:.1f} px)"
+
+
+def _show_peaks(peaks: list[PeriodicPeak], operation: FrequencyOperation) -> None:
+    """Table of detected peaks: which were removed and, for fitted sinusoids, their amplitude."""
+    st.subheader("Detected periodic peaks")
+    chosen = list(st.session_state.get("notch_selected", []))
+    amplitude: dict[str, float] = {}
+    if isinstance(operation, InterferenceRemoval):
+        # Model frequencies follow the order of the selection.
+        per_peak = operation.model.amplitudes().mean(axis=0)
+        amplitude = {label: float(a) for label, a in zip(chosen, per_peak, strict=True)}
+    rows = []
+    for peak in peaks:
+        label = _peak_label(peak)
+        row = {
+            "peak": peak.origin,
+            "removed": "yes" if label in chosen else "no",
+            "vertical (cycles/px)": round(peak.fu, 5),
+            "horizontal (cycles/px)": round(peak.fv, 5),
+            "period (px)": round(peak.period_pixels, 2),
+            "score": round(peak.prominence, 2),
+        }
+        if amplitude:
+            row["fitted amplitude"] = round(amplitude[label], 2) if label in amplitude else None
+        rows.append(row)
+    st.dataframe(pd.DataFrame(rows), hide_index=True)
+    st.caption(
+        "Frequencies in cycles per pixel; score in robust standard deviations above the local "
+        "background; fitted amplitude in image units (mean over bands). Regular ground "
+        "structures (crop rows, greenhouses, facades) also produce peaks: check the spectrum "
+        "and deselect them in the sidebar."
+    )
+
+
 def _acting_period(operation: FrequencyOperation) -> tuple[float | None, str]:
     """Spatial period (pixels) where the operation acts, and the metric label for it."""
     if isinstance(operation, EmphasisFilter):
@@ -342,7 +438,7 @@ def _acting_period(operation: FrequencyOperation) -> tuple[float | None, str]:
         return 1.0 / operation.cutoff, labels[operation.kind]
     if isinstance(operation, LaplacianSharpening):
         return 4.0, "Sharpens detail finer than"  # the 3 x 3 stencil acts on 2 to 4 px periods
-    if isinstance(operation, NotchFilter):
+    if isinstance(operation, (NotchFilter, InterferenceRemoval)):
         period = min(1.0 / float(np.hypot(fu, fv)) for fu, fv in operation.centers)
         action = "Removes" if operation.kind == "reject" else "Keeps only"
         if len(operation.centers) == 1:
@@ -403,6 +499,12 @@ def _show_panels(
                 figure = spectrum_panel_figure(content, caption)
                 column.pyplot(figure, width="stretch")
                 plt.close(figure)
+    if isinstance(operation, InterferenceRemoval):
+        st.caption(
+            "Fitted sinusoids: the transfer function and filtered spectrum show notches at the "
+            "removed frequencies for reference; the result itself subtracts the fitted noise "
+            "with locally optimal weights."
+        )
     zoom_note = (
         ""
         if extent == 0.5
@@ -428,22 +530,10 @@ def _show_panels(
         d, h = radial_profile(operation.response)
         st.subheader("Radial response H(D)")
         st.line_chart(pd.DataFrame({"gain": h}, index=pd.Index(d, name="cycles per pixel")))
-    peaks = st.session_state.get("notch_peaks") if isinstance(operation, NotchFilter) else None
+    notch_like = isinstance(operation, (NotchFilter, InterferenceRemoval))
+    peaks = st.session_state.get("notch_peaks") if notch_like else None
     if peaks:
-        st.subheader("Detected periodic peaks")
-        st.dataframe(
-            pd.DataFrame(
-                [
-                    {"fu": p.fu, "fv": p.fv, "period (px)": p.period_pixels, "score": p.prominence}
-                    for p in peaks
-                ]
-            ),
-            hide_index=True,
-        )
-        st.caption(
-            "Regular ground structures (crop rows, greenhouses) also produce peaks; "
-            "check the spectrum before removing them."
-        )
+        _show_peaks(peaks, operation)
     return show_result
 
 
