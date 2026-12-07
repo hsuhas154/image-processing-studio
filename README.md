@@ -13,8 +13,40 @@ through a Streamlit interface or as a plain Python function.
 The emphasis is on implementing the mathematics directly rather than treating library calls as
 black boxes.
 
-> **Status:** under active development. The package layout and foundations are being built;
-> algorithm modules, the interactive app and documented results will follow.
+> **Status:** under active development. Available now: multi-sensor input (SPOT 6/7, Pleiades
+> Neo, Landsat 7/8/9, Sentinel-2), full-scene block processing in bounded memory, and the
+> Fourier-domain module. Spatial processing, restoration, feature extraction, fusion and
+> pan-sharpening follow.
+
+## What works so far
+
+**Fourier-domain processing** (`ipstudio.frequency`)
+
+* 2-D DFT from its definition, a radix-2 Cooley-Tukey FFT, and the production FFT path.
+* Ideal, Gaussian and Butterworth low-pass, high-pass, band-pass and band-reject filters.
+  Cutoffs are in cycles per pixel, so a filter means the same on a tile and on a full scene.
+* High-boost `H = 1 + (A - 1) H_hp` (brightness preserved), high-frequency emphasis
+  `k1 + k2 H_hp`, and Laplacian sharpening; colour images are sharpened on luminance.
+* Automatic detection of periodic noise and notch removal; phase correlation for sub-pixel
+  translation between images.
+
+**Full scenes** (`ipstudio.core.blocks`, `ipstudio.io.block_io`)
+
+Every local operation runs block by block with a halo equal to its kernel reach, giving the same
+result as whole-image processing. The full 1.44-gigapixel Pleiades Neo PAN band is filtered in
+about 72 seconds using about 2 GB of memory. For example:
+
+```bash
+python scripts/filter_scene.py --product-dir data/raw/spot6_la_crau_2024 --component pan --preset highboost_gaussian
+```
+
+Filter presets are in [configs/filters.yaml](configs/filters.yaml).
+
+**Interactive app**: Scene Browser (whole-scene previews, region selection), Data Explorer and
+Frequency Domain pages.
+
+**Notebooks**: [02 Fourier transform](notebooks/02_fourier_transform.ipynb) and
+[03 Frequency filters](notebooks/03_frequency_filters.ipynb).
 
 ## Installation
 
