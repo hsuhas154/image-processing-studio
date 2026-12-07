@@ -32,9 +32,12 @@ black boxes.
 
 **Full scenes** (`ipstudio.core.blocks`, `ipstudio.io.block_io`)
 
-Every local operation runs block by block with a halo equal to its kernel reach, giving the same
-result as whole-image processing. The full 1.44-gigapixel Pleiades Neo PAN band is filtered in
-about 72 seconds using about 2 GB of memory. For example:
+One memory policy ([configs/processing.yaml](configs/processing.yaml): 10 GB, never more than
+70% of the machine's RAM) governs every run, from the app or the command line. A planner
+estimates each operation's peak memory and processes the image whole when it fits, otherwise
+block by block with a halo equal to the kernel reach; for local operations both give the same
+result. The full 1.44-gigapixel Pleiades Neo PAN band is filtered in about 72 seconds using
+about 2 GB of memory. For example:
 
 ```bash
 python scripts/filter_scene.py --product-dir data/raw/spot6_la_crau_2024 --component pan --preset highboost_gaussian
