@@ -1,9 +1,12 @@
 """Frequency Domain page: spectrum, filter design, filtering and high-boost, side by side.
 
 Workflow: pick an input (a satellite tile pair component or an uploaded image), choose an
-operation and its parameters in the sidebar, and compare original, spectrum, transfer function
-and result. All cutoffs are in cycles per pixel; the equivalent textbook ``D0`` in frequency-index
-units for the current image size is shown alongside.
+operation in the sidebar, and compare original, spectrum, transfer function and result.
+
+Images of any size are handled under the shared memory policy (``configs/processing.yaml``):
+the planner processes the image whole when it fits the budget and in blocks otherwise, exactly
+as ``scripts/filter_scene.py`` does. All panels are built from display-size previews; spectra
+of large images are averaged over tiles (Welch) and labelled as such.
 """
 
 from __future__ import annotations
@@ -15,16 +18,22 @@ import pandas as pd
 import streamlit as st
 
 from ipstudio.app.components import image_grid, select_image_source
+from ipstudio.app.runs import RunOutput, run_operation, save_output
 from ipstudio.core.paths import CONFIG_DIR
+from ipstudio.core.planning import MemoryPolicy, load_memory_policy
 from ipstudio.core.types import Raster
-from ipstudio.frequency.fft_engine import fft2
+from ipstudio.frequency.fft_engine import averaged_power_spectrum, fft2
 from ipstudio.frequency.frequency_filters import FilterSpec, smooth_part_reach
-from ipstudio.frequency.highboost import EmphasisFilter, LaplacianSharpening, enhance
+from ipstudio.frequency.highboost import EmphasisFilter, LaplacianSharpening
 from ipstudio.frequency.notch import NotchFilter, detect_periodic_peaks
-from ipstudio.frequency.presets import FFTSettings, FrequencyOperation, load_fft_settings
-from ipstudio.io.color import rgb_to_gray
+from ipstudio.frequency.presets import (
+    FFTSettings,
+    FrequencyOperation,
+    load_fft_settings,
+    to_block_operation,
+)
+from ipstudio.io.color import LUMA_WEIGHTS
 from ipstudio.io.image_io import encode_image
-from ipstudio.io.raster_io import geotiff_bytes
 from ipstudio.io.tiling import TilePair
 from ipstudio.visualization.display import (
     fit_for_display,
@@ -50,11 +59,14 @@ FILTER_KINDS = {
     "Band-pass": "bandpass",
     "Band-reject": "bandreject",
 }
+#: Images up to this many pixels get an exact full-resolution spectrum panel.
+EXACT_SPECTRUM_PIXELS = 4_000_000
+WELCH_TILE = 1024
 
 
 @dataclass(frozen=True)
 class Selection:
-    """The image to process and how it was obtained."""
+    """The image to process and a key identifying it."""
 
     key: str
     raster: Raster
@@ -64,6 +76,7 @@ def render() -> None:
     """Draw the Frequency Domain page."""
     st.title("Frequency Domain")
     settings = load_fft_settings(CONFIG_DIR / "fft.yaml")
+    policy = load_memory_policy()
     source = select_image_source()
     if source is None:
         st.info("Choose a satellite tile pair or upload an image in the sidebar.")
@@ -78,20 +91,35 @@ def render() -> None:
     operation, representation = _sidebar_controls(image, settings)
     if operation is None:
         return
+    reach = operation.reach(settings.tolerance)
     pad_by_reach = st.sidebar.checkbox(
         "Pad by the filter's reach",
         value=True,
         help="Without padding, the FFT treats the image as periodic and opposite edges leak "
-        "into each other (wrap-around).",
+        "into each other (wrap-around). Only available for images processed whole.",
     )
-    reach = operation.reach(settings.tolerance)
-    pad = reach if pad_by_reach else 0
+    block_op = to_block_operation(
+        operation,
+        representation=representation,
+        tolerance=settings.tolerance,
+        pad=None if pad_by_reach else 0,
+    )
+    signature = f"{selection.key}|{operation!r}|{representation}|pad={block_op.halo}"
+    output = _run(signature, selection.raster, block_op, policy, settings.display_max_side)
+    if output.plan.strategy == "blocked" and not pad_by_reach:
+        st.warning(
+            "This image is processed in blocks, which always need padding; "
+            "showing the padded result."
+        )
+        block_op = to_block_operation(
+            operation, representation=representation, tolerance=settings.tolerance
+        )
+        signature = f"{selection.key}|{operation!r}|{representation}|pad={block_op.halo}"
+        output = _run(signature, selection.raster, block_op, policy, settings.display_max_side)
 
-    result = _compute(selection.key, image, operation, pad, representation)
-    analysis = _analysis_band(image, representation)
-    _show_summary(image, operation, reach, settings)
-    _show_panels(image, result, analysis, operation, pad, settings)
-    _show_downloads(selection, result)
+    _show_summary(image, operation, reach, settings, output)
+    _show_panels(image, output, operation, representation, settings, padded=block_op.halo > 0)
+    _show_downloads(selection, output, signature)
 
 
 def _choose_component(pair: TilePair, label: str) -> Selection:
@@ -132,7 +160,11 @@ def _sidebar_controls(
             "Detection threshold (robust sigma)", 3.0, 15.0, settings.notch_threshold, 0.5
         )
         peaks = detect_periodic_peaks(
-            _analysis_band(image, representation), guard=settings.notch_guard, threshold=threshold
+            image,
+            guard=settings.notch_guard,
+            threshold=threshold,
+            tile=WELCH_TILE,
+            band=_analysis_band_fn(image, representation),
         )
         st.session_state["notch_peaks"] = peaks
         if not peaks:
@@ -164,37 +196,41 @@ def _sidebar_controls(
     return EmphasisFilter(family, cutoff, k1, k2, order), representation
 
 
-@st.cache_data(max_entries=8, show_spinner="Filtering...")
-def _filter_cached(
-    key: str,
-    signature: str,
-    pad: int,
-    representation: str,
-    _image: np.ndarray,
-    _operation: FrequencyOperation,
-) -> np.ndarray:
-    # Arrays and operation objects are not hashed (leading underscore); the cache key is the
-    # image key plus the operation's repr, which lists every parameter.
-    return enhance(_image, _operation.transfer, pad=pad, representation=representation)
+@st.cache_resource(max_entries=1, show_spinner="Filtering...")
+def _run_cached(
+    signature: str, _raster: Raster, _operation, _policy: MemoryPolicy, max_side: int
+) -> RunOutput:
+    # One cached output at a time: a whole-image result can be large, and caching more would
+    # hold memory the planner has not budgeted for. The signature lists every parameter.
+    return run_operation(_raster, _operation, _policy, signature=signature, max_side=max_side)
 
 
-def _compute(
-    key: str, image: np.ndarray, operation: FrequencyOperation, pad: int, representation: str
-) -> np.ndarray:
-    return _filter_cached(key, repr(operation), pad, representation, image, operation)
+def _run(
+    signature: str, raster: Raster, operation, policy: MemoryPolicy, max_side: int
+) -> RunOutput:
+    # Release the previous output before computing a new one, so two full-size results are
+    # never alive at the same time.
+    if st.session_state.get("frequency_signature") != signature:
+        _run_cached.clear()
+        st.session_state["frequency_signature"] = signature
+    return _run_cached(signature, raster, operation, policy, max_side)
 
 
-def _analysis_band(image: np.ndarray, representation: str) -> np.ndarray:
-    """Single band whose spectrum is displayed: luma for RGB, the first band otherwise."""
+def _analysis_band_fn(image: np.ndarray, representation: str):
+    """Return a function giving the band whose spectrum is analysed (luma or the first band)."""
     if image.ndim == 2:
-        return image
+        return None
     if image.shape[2] == 3 and representation == "luminance":
-        return rgb_to_gray(image)
-    return image[:, :, 0]
+        return lambda tile: tile @ LUMA_WEIGHTS
+    return lambda tile: tile[:, :, 0]
 
 
 def _show_summary(
-    image: np.ndarray, operation: FrequencyOperation, reach: int, settings: FFTSettings
+    image: np.ndarray,
+    operation: FrequencyOperation,
+    reach: int,
+    settings: FFTSettings,
+    output: RunOutput,
 ) -> None:
     cols = st.columns(4)
     cols[0].metric("Image size", f"{image.shape[1]} x {image.shape[0]}")
@@ -211,44 +247,36 @@ def _show_summary(
         cols[3].metric("Kernel is local", "yes" if local else "no (ringing tails)")
     elif isinstance(operation, NotchFilter):
         cols[2].metric("Notch pairs removed", len(operation.centers))
+    st.caption(f"Processed as {output.plan.summary} in {output.seconds:.1f} s.")
 
 
 def _show_panels(
     image: np.ndarray,
-    result: np.ndarray,
-    analysis: np.ndarray,
+    output: RunOutput,
     operation: FrequencyOperation,
-    pad: int,
+    representation: str,
     settings: FFTSettings,
+    *,
+    padded: bool,
 ) -> None:
-    lo, hi = percentile_limits(image)
-    max_side = settings.display_max_side
-    spectrum = fft2(analysis)
-    transfer = operation.transfer(analysis.shape)
+    original = fit_for_display(image, settings.display_max_side)
+    lo, hi = percentile_limits(original)
+    spectrum, transfer, filtered, spectrum_label = _spectra(image, operation, representation)
     image_grid(
         [
-            ("Original", fit_for_display(linear_stretch(image, lo, hi), max_side)),
-            (
-                "Log magnitude spectrum (centred)",
-                fit_for_display(spectrum_image(spectrum), max_side),
-            ),
-            (
-                "Transfer function H (centred, scaled to its maximum)",
-                fit_for_display(transfer_image(transfer), max_side),
-            ),
-            (
-                "Result (same display scale as the original)",
-                fit_for_display(linear_stretch(result, lo, hi), max_side),
-            ),
-            ("Filtered spectrum", fit_for_display(spectrum_image(spectrum * transfer), max_side)),
+            ("Original", linear_stretch(original, lo, hi)),
+            (spectrum_label, spectrum),
+            ("Transfer function H (centred, scaled to its maximum)", transfer),
+            ("Result (same display scale as the original)", linear_stretch(output.preview, lo, hi)),
+            ("Filtered spectrum", filtered),
             (
                 "Change: result - original (mid-grey = 0)",
-                fit_for_display(_difference_image(result - image), max_side),
+                _difference_image(output.preview - original),
             ),
         ],
         columns=3,
     )
-    if pad == 0:
+    if not padded:
         st.warning("No padding: look for brightness leaking in from the opposite edges.")
     if isinstance(operation, FilterSpec):
         d, h = radial_profile(operation.response)
@@ -272,29 +300,57 @@ def _show_panels(
         )
 
 
+def _spectra(image: np.ndarray, operation: FrequencyOperation, representation: str):
+    """Spectrum, transfer function and filtered spectrum panels (display arrays)."""
+    band_fn = _analysis_band_fn(image, representation)
+    pixels = image.shape[0] * image.shape[1]
+    if pixels <= EXACT_SPECTRUM_PIXELS:
+        analysis = np.asarray(band_fn(image) if band_fn else image, dtype=np.float64)
+        spectrum = fft2(analysis)
+        transfer = operation.transfer(analysis.shape)
+        return (
+            spectrum_image(spectrum),
+            transfer_image(transfer),
+            spectrum_image(spectrum * transfer),
+            "Log magnitude spectrum (centred)",
+        )
+    power = averaged_power_spectrum(image, WELCH_TILE, band=band_fn)
+    transfer = operation.transfer(power.shape)
+    amplitude = np.sqrt(power)
+    return (
+        spectrum_image(amplitude),
+        transfer_image(transfer),
+        spectrum_image(amplitude * np.abs(transfer)),
+        f"Log magnitude spectrum, averaged over {WELCH_TILE} px tiles (centred)",
+    )
+
+
 def _difference_image(diff: np.ndarray) -> np.ndarray:
     scale = float(np.percentile(np.abs(diff), 99)) or 1.0
     return np.clip(0.5 + 0.5 * diff / scale, 0.0, 1.0)
 
 
-def _show_downloads(selection: Selection, result: np.ndarray) -> None:
+def _show_downloads(selection: Selection, output: RunOutput, signature: str) -> None:
     st.subheader("Save output")
-    raster = selection.raster
-    out = raster.with_data(result)
-    lo, hi = percentile_limits(raster.data)
-    preview = to_uint8(linear_stretch(result, lo, hi))
+    original = fit_for_display(selection.raster.data)
+    lo, hi = percentile_limits(original)
+    preview = to_uint8(linear_stretch(output.preview, lo, hi))
     if preview.ndim == 3 and preview.shape[2] not in (1, 3):
         preview = preview[:, :, :3]
     cols = st.columns(2)
     cols[0].download_button(
-        "Display image (PNG)",
+        "Preview image (PNG)",
         encode_image(preview, ".png"),
-        file_name="filtered.png",
+        file_name="filtered_preview.png",
         mime="image/png",
     )
-    cols[1].download_button(
-        "Values (GeoTIFF, float32)",
-        geotiff_bytes(out, "float32"),
-        file_name="filtered.tif",
-        mime="image/tiff",
-    )
+    if cols[1].button("Save full-resolution values (GeoTIFF, float32)"):
+        path = save_output(output, selection.raster, signature)
+        size_mb = path.stat().st_size / 1e6
+        st.success(f"Saved to {path} ({size_mb:.0f} MB).")
+        if size_mb <= 500:
+            st.download_button(
+                "Download GeoTIFF", data=path.read_bytes, file_name=path.name, mime="image/tiff"
+            )
+        else:
+            st.caption("Large file: open it from the path above (for example in QGIS).")

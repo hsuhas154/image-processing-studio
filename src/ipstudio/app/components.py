@@ -10,10 +10,11 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
+from ipstudio.core.blocks import block_grid
 from ipstudio.core.paths import CONFIG_DIR, PROCESSED_DIR
+from ipstudio.core.statistics import HistogramAccumulator, MomentsAccumulator
 from ipstudio.core.types import Raster
 from ipstudio.io.image_io import SUPPORTED_EXTENSIONS, decode_image
-from ipstudio.io.metadata import reflectance
 from ipstudio.io.raster_io import RASTER_EXTENSIONS, read_raster_bytes
 from ipstudio.io.sensors import load_sensors
 from ipstudio.io.tiling import TilePair, load_tile_pair
@@ -57,15 +58,16 @@ def _load_tile_pair(folder: str, name: str) -> TilePair:
     return load_tile_pair(folder, name)
 
 
-@st.cache_data(show_spinner="Decoding image...")
+@st.cache_resource(max_entries=2, show_spinner="Decoding image...")
 def _decode_upload(content: bytes, name: str) -> Raster:
+    # cache_resource returns the same object (no per-rerun copy); nothing mutates it.
+    # Ordinary images keep their native dtype (8-bit stays 1 byte per value); algorithms
+    # convert block by block.
     if Path(name).suffix.lower() in RASTER_EXTENSIONS:
         return read_raster_bytes(content, name)
     array = decode_image(content, source=name)
     names = ("gray",) if array.ndim == 2 else ("red", "green", "blue")
-    return Raster(
-        array.astype(np.float64), names, source_dtype=str(array.dtype), attrs={"source": name}
-    )
+    return Raster(array, names, source_dtype=str(array.dtype), attrs={"source": name})
 
 
 def select_image_source() -> ImageSource | None:
@@ -97,30 +99,45 @@ def image_grid(items: list[tuple[str, np.ndarray]], columns: int = 3) -> None:
 
 
 def band_statistics(raster: Raster) -> pd.DataFrame:
-    """Per-band statistics of valid pixels; adds mean reflectance when coefficients are known."""
-    data = raster.data if raster.data.ndim == 3 else raster.data[:, :, None]
-    valid_mask = np.ones(data.shape[:2], dtype=bool)
-    if raster.nodata is not None:
-        valid_mask = ~np.all(data == raster.nodata, axis=2)
-    refl = reflectance(raster) if raster.attrs.get("radiometry") else None
-    if refl is not None and refl.ndim == 2:
-        refl = refl[:, :, None]
-    rows = []
-    for index, name in enumerate(raster.band_names):
-        valid = data[:, :, index][valid_mask]
-        row = {
-            "band": name,
-            "min": valid.min(),
-            "p2": np.percentile(valid, 2),
-            "mean": valid.mean(),
-            "p98": np.percentile(valid, 98),
-            "max": valid.max(),
-            "std": valid.std(),
-        }
-        if refl is not None:
-            row["mean reflectance"] = refl[:, :, index][valid_mask].mean()
-        rows.append(row)
-    return pd.DataFrame(rows).set_index("band")
+    """Per-band statistics of valid pixels, streamed block by block in bounded memory.
+
+    Exact for integer data (one histogram bin per value); for floating-point data the
+    percentiles come from a 4096-bin histogram over the data range. Mean reflectance is added
+    when radiometric coefficients are known.
+    """
+    data = raster.data
+    bands = raster.n_bands
+    integer = np.issubdtype(data.dtype, np.integer)
+    if integer:
+        low, high, bins = float(min(0, data.min())), float(data.max()) + 1.0, None
+        bins = int(high - low)
+    else:
+        low, high, bins = float(data.min()), float(data.max()) + 1e-9, 4096
+    hist = HistogramAccumulator(bands, (low, high), bins, nodata=raster.nodata)
+    moments = MomentsAccumulator(bands, nodata=raster.nodata)
+    for block in block_grid(raster.height, raster.width, 1024):
+        r, c, h, w = block.core_window
+        piece = data[r : r + h, c : c + w]
+        hist.update(piece)
+        moments.update(piece)
+    p2, p98 = hist.percentiles([2, 98]).T
+    table = pd.DataFrame(
+        {
+            "min": moments.minimum,
+            "p2": p2,
+            "mean": moments.mean,
+            "p98": p98,
+            "max": moments.maximum,
+            "std": moments.std,
+        },
+        index=pd.Index(raster.band_names, name="band"),
+    )
+    coefficients = raster.attrs.get("radiometry")
+    if coefficients and all(b in coefficients for b in raster.band_names):
+        gains = np.array([coefficients[b][0] for b in raster.band_names])
+        offsets = np.array([coefficients[b][1] for b in raster.band_names])
+        table["mean reflectance"] = moments.mean * gains + offsets
+    return table
 
 
 def _composite_from(
