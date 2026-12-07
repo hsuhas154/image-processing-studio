@@ -12,7 +12,7 @@ from ipstudio.io.overview import discover_products, scene_overview
 from ipstudio.io.raster_io import describe_raster
 from ipstudio.io.sensors import SensorSpec, find_band_file, load_sensors
 from ipstudio.io.tiling import TilePair, read_tile_pair, save_tile_pair
-from ipstudio.visualization.display import percentile_stretch
+from ipstudio.visualization.display import outline_box, percentile_stretch
 
 REGION_SIZES = (128, 256, 512, 1024)
 
@@ -103,17 +103,4 @@ def _draw_window(
     row, col, h, w = window
     corners = [ms_transform * (c, r) for r, c in ((row, col), (row + h, col + w))]
     (c0, r0), (c1, r1) = (~preview.transform * xy for xy in corners)
-    height, width = image.shape[:2]
-    r0, r1 = (int(np.clip(round(v), 0, height - 1)) for v in (min(r0, r1), max(r0, r1)))
-    c0, c1 = (int(np.clip(round(v), 0, width - 1)) for v in (min(c0, c1), max(c0, c1)))
-    out = image.copy() if image.ndim == 3 else np.repeat(image[:, :, None], 3, axis=2)
-    colour = np.array([1.0, 0.9, 0.0])
-    thickness = max(2, min(height, width) // 300)
-    for r_slice, c_slice in (
-        (slice(r0, r0 + thickness), slice(c0, c1 + 1)),
-        (slice(max(r1 - thickness + 1, 0), r1 + 1), slice(c0, c1 + 1)),
-        (slice(r0, r1 + 1), slice(c0, c0 + thickness)),
-        (slice(r0, r1 + 1), slice(max(c1 - thickness + 1, 0), c1 + 1)),
-    ):
-        out[r_slice, c_slice] = colour
-    return out
+    return outline_box(image, round(r0), round(c0), round(r1), round(c1))

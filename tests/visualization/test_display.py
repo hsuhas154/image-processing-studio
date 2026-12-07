@@ -80,3 +80,13 @@ def test_preview_of_whole_write_makes_no_full_copy(rng):
     peak = tracemalloc.get_traced_memory()[1]
     tracemalloc.stop()
     assert peak < 0.35 * data.nbytes
+
+
+def test_finest_visible_period_and_outline():
+    from ipstudio.visualization.display import finest_visible_period, outline_box
+
+    assert finest_visible_period(11713, 480) == pytest.approx(2 * 11713 / 480)
+    assert finest_visible_period(300, 480) == 2.0  # shown at full size or larger
+    boxed = outline_box(np.zeros((50, 60)), 10, 20, 30, 40)
+    assert boxed.shape == (50, 60, 3)
+    assert boxed[10, 25].tolist() == [1.0, 0.9, 0.0] and boxed[20, 30].sum() == 0.0

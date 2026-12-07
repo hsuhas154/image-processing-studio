@@ -18,8 +18,10 @@ from ipstudio.core.validation import as_float_image, ensure_in_range
 __all__ = [
     "PreviewAccumulator",
     "composite",
+    "finest_visible_period",
     "fit_for_display",
     "linear_stretch",
+    "outline_box",
     "percentile_limits",
     "percentile_stretch",
     "preview_factor",
@@ -207,3 +209,36 @@ def linear_stretch(image: np.ndarray, lo: np.ndarray, hi: np.ndarray) -> np.ndar
     span = np.where(hi > lo, hi - lo, 1.0)
     out = np.clip((data - lo) / span, 0.0, 1.0)
     return out if image.ndim == 3 else out[:, :, 0]
+
+
+def finest_visible_period(width: int, shown_width: int) -> float:
+    """Shortest spatial period (in image pixels) still visible when shown ``shown_width`` wide.
+
+    Shrinking an image by a factor ``s = width / shown_width`` averages away every detail finer
+    than two displayed pixels (the display's Nyquist limit), i.e. periods below ``2 s`` image
+    pixels. At 1:1 or larger the limit is 2 pixels.
+    """
+    return 2.0 * max(1.0, width / max(1, shown_width))
+
+
+def outline_box(
+    image01: np.ndarray,
+    top: int,
+    left: int,
+    bottom: int,
+    right: int,
+    *,
+    colour: tuple[float, float, float] = (1.0, 0.9, 0.0),
+) -> np.ndarray:
+    """Return an RGB copy of a ``[0, 1]`` image with a rectangle outline (inclusive corners)."""
+    out = image01.copy() if image01.ndim == 3 else np.repeat(image01[:, :, None], 3, axis=2)
+    height, width = out.shape[:2]
+    top, bottom = (int(np.clip(v, 0, height - 1)) for v in (min(top, bottom), max(top, bottom)))
+    left, right = (int(np.clip(v, 0, width - 1)) for v in (min(left, right), max(left, right)))
+    thickness = max(2, min(height, width) // 300)
+    paint = np.asarray(colour)
+    out[top : top + thickness, left : right + 1] = paint
+    out[max(bottom - thickness + 1, 0) : bottom + 1, left : right + 1] = paint
+    out[top : bottom + 1, left : left + thickness] = paint
+    out[top : bottom + 1, max(right - thickness + 1, 0) : right + 1] = paint
+    return out

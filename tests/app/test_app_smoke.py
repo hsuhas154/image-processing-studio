@@ -62,3 +62,33 @@ def test_frequency_page_renders_every_operation():
     for option in type_boxes[0].options:
         next(s for s in app.sidebar.selectbox if s.label == "Type").select(option).run()
         assert not app.exception, option
+
+
+def test_detail_view_renders():
+    def page():
+        import numpy as np
+
+        from ipstudio.app.components import detail_view
+
+        image = np.random.default_rng(0).integers(0, 255, size=(900, 1300, 3)).astype(np.uint8)
+        detail_view(
+            image, lambda w: image[w[0] : w[0] + w[2], w[1] : w[1] + w[3]] * 1.1, key="test"
+        )
+
+    app = AppTest.from_function(page, default_timeout=60).run()
+    assert not app.exception
+    assert len(app.get("imgs")) >= 1 or len(app.columns) >= 3
+
+
+def test_acting_period_labels():
+    from ipstudio.app.views.frequency_domain import _acting_period
+    from ipstudio.frequency.frequency_filters import FilterSpec
+    from ipstudio.frequency.highboost import EmphasisFilter, LaplacianSharpening
+
+    assert _acting_period(EmphasisFilter.highboost("gaussian", 0.08, 2.0)) == (
+        12.5,
+        "Boosts detail finer than",
+    )
+    period, label = _acting_period(FilterSpec("bandreject", "gaussian", 0.25, width=0.05))
+    assert period == 4.0 and "band" in label
+    assert _acting_period(LaplacianSharpening(0.5))[0] == 4.0

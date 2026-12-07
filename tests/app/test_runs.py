@@ -49,3 +49,15 @@ def test_save_output_and_pruning(tmp_path, rng):
     for i in range(5):
         run_operation(raster, op, policy, signature=f"b{i}", runs_dir=tmp_path, force="blocked")
     assert len(list(tmp_path.glob("*.tif"))) == 3  # only the most recent outputs are kept
+
+
+def test_read_window_matches_between_strategies(tmp_path, rng):
+    raster = make_raster(rng)
+    op = to_block_operation(EmphasisFilter.highboost("gaussian", 0.08, 2.0))
+    policy = MemoryPolicy(block_sizes=(256,))
+    whole = run_operation(raster, op, policy, signature="w", runs_dir=tmp_path, force="whole")
+    blocked = run_operation(raster, op, policy, signature="b", runs_dir=tmp_path, force="blocked")
+    window = (100, 250, 64, 80)
+    a, b = whole.read_window(window), blocked.read_window(window)
+    assert a.shape == b.shape == (64, 80, 3)
+    assert np.abs(a - b).max() < 2e-3 * 255

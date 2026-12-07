@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 
+import cv2
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.figure import Figure
@@ -18,12 +19,17 @@ from ipstudio.frequency.frequency_filters import MAX_RADIAL_FREQUENCY
 from ipstudio.visualization.display import percentile_stretch
 
 __all__ = [
+    "SPECTRUM_PANEL_SIZE",
     "filtering_figure",
     "phase_image",
     "radial_profile",
     "response_figure",
     "spectrum_image",
+    "spectrum_panel",
+    "spectrum_panel_figure",
+    "square_frequency_grid",
     "transfer_image",
+    "transfer_panel",
 ]
 
 
@@ -108,4 +114,55 @@ def filtering_figure(
             fig.colorbar(shown, ax=ax, fraction=0.046, pad=0.02)
     if title:
         fig.suptitle(title)
+    return fig
+
+
+#: Side of the square spectrum panels shown in the app.
+SPECTRUM_PANEL_SIZE = 512
+
+
+def square_frequency_grid(centered: np.ndarray, size: int = SPECTRUM_PANEL_SIZE) -> np.ndarray:
+    """Resample a centred spectrum onto a ``size x size`` grid with equal frequency scales.
+
+    A spectrum always spans -0.5 to 0.5 cycles per pixel along both axes; only the number of
+    samples follows the image shape. Drawn at its native ``M x N`` shape, a non-square
+    spectrum uses different scales for the two frequency axes and a circular filter looks
+    elliptical. Resampling to a square restores one common scale (display only).
+    """
+    values = np.ascontiguousarray(centered, dtype=np.float32)
+    height, width = values.shape
+    shrinking = height >= size and width >= size
+    method = cv2.INTER_AREA if shrinking else cv2.INTER_LINEAR
+    return cv2.resize(values, (size, size), interpolation=method).astype(np.float64)
+
+
+def spectrum_panel(amplitude: np.ndarray, size: int = SPECTRUM_PANEL_SIZE) -> np.ndarray:
+    """Square, centred ``log(1 + |F|)`` panel in ``[0, 1]`` from an unshifted amplitude."""
+    shown = square_frequency_grid(center(np.log1p(np.abs(amplitude))), size)
+    low, high = float(shown.min()), float(shown.max())
+    return (shown - low) / (high - low) if high > low else np.zeros_like(shown)
+
+
+def transfer_panel(
+    transfer: Callable[..., np.ndarray], size: int = SPECTRUM_PANEL_SIZE
+) -> np.ndarray:
+    """Transfer function evaluated directly on a square grid, centred, scaled to its maximum.
+
+    Filters are defined in cycles per pixel, so they can be drawn on any grid; a square one
+    shows a circular filter as a circle.
+    """
+    return transfer_image(transfer((size, size)))
+
+
+def spectrum_panel_figure(panel: np.ndarray, title: str, *, cmap: str = "magma") -> Figure:
+    """Draw a square spectrum panel with both axes in cycles per pixel."""
+    fig, ax = plt.subplots(figsize=(4.2, 4.2), layout="constrained")
+    ax.imshow(panel, cmap=cmap, extent=(-0.5, 0.5, 0.5, -0.5), vmin=0.0, vmax=1.0)
+    ticks = [-0.5, -0.25, 0.0, 0.25, 0.5]
+    ax.set_xticks(ticks)
+    ax.set_yticks(ticks)
+    ax.set_xlabel("horizontal frequency (cycles/pixel)", fontsize=8)
+    ax.set_ylabel("vertical frequency (cycles/pixel)", fontsize=8)
+    ax.tick_params(labelsize=7)
+    ax.set_title(title, fontsize=9)
     return fig

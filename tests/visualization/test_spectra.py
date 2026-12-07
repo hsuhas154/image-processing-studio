@@ -64,3 +64,44 @@ def test_fit_for_display():
     assert small.shape == (1000, 500, 3) and np.allclose(small, 1.0)
     tiny = np.ones((10, 10))
     assert fit_for_display(tiny) is tiny
+
+
+def test_square_panels_keep_circles_circular():
+    from ipstudio.visualization.spectra import (
+        spectrum_panel,
+        spectrum_panel_figure,
+        square_frequency_grid,
+        transfer_panel,
+    )
+
+    spec = FilterSpec("highpass", "gaussian", 0.05)
+    panel = transfer_panel(spec.transfer, 128)
+    assert panel.shape == (128, 128)
+    np.testing.assert_allclose(panel, panel.T, atol=1e-12)  # radially symmetric on screen
+    centred = np.zeros((90, 160))
+    centred[45, 80] = 1.0  # DC of a 90 x 160 centred spectrum
+    square = square_frequency_grid(centred, 64)
+    assert square.shape == (64, 64)
+    assert np.unravel_index(square.argmax(), square.shape) in {
+        (31, 31),
+        (31, 32),
+        (32, 31),
+        (32, 32),
+    }
+    amplitude = np.abs(np.fft.fft2(np.random.default_rng(1).normal(size=(90, 160))))
+    shown = spectrum_panel(amplitude, 64)
+    assert shown.shape == (64, 64) and shown.min() == 0.0 and shown.max() == 1.0
+    fig = spectrum_panel_figure(shown, "t")
+    assert fig.axes[0].get_xlabel().startswith("horizontal frequency")
+
+
+def test_windowed_amplitude_removes_border_cross():
+    from ipstudio.frequency.fft_engine import hann_window, windowed_amplitude
+
+    window = hann_window((32, 48))
+    assert window.shape == (32, 48) and window[0].max() == 0.0 and window.max() <= 1.0
+    ramp = np.tile(np.arange(64.0), (64, 1))  # strong left-right discontinuity when periodic
+    plain = np.abs(np.fft.fft2(ramp - ramp.mean()))
+    windowed = windowed_amplitude(ramp)
+    # Energy along the horizontal-frequency axis (the border artefact) drops sharply.
+    assert windowed[0, 10:32].sum() < 0.2 * plain[0, 10:32].sum()

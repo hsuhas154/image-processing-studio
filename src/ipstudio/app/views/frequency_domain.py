@@ -13,16 +13,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import streamlit as st
 
-from ipstudio.app.components import image_grid, select_image_source
+from ipstudio.app.components import detail_view, select_image_source
 from ipstudio.app.runs import RunOutput, run_operation, save_output
 from ipstudio.core.paths import CONFIG_DIR
 from ipstudio.core.planning import MemoryPolicy, load_memory_policy
 from ipstudio.core.types import Raster
-from ipstudio.frequency.fft_engine import averaged_power_spectrum, fft2
+from ipstudio.frequency.fft_engine import averaged_power_spectrum, windowed_amplitude
 from ipstudio.frequency.frequency_filters import FilterSpec, smooth_part_reach
 from ipstudio.frequency.highboost import EmphasisFilter, LaplacianSharpening
 from ipstudio.frequency.notch import NotchFilter, detect_periodic_peaks
@@ -36,12 +37,18 @@ from ipstudio.io.color import LUMA_WEIGHTS
 from ipstudio.io.image_io import encode_image
 from ipstudio.io.tiling import TilePair
 from ipstudio.visualization.display import (
+    finest_visible_period,
     fit_for_display,
     linear_stretch,
     percentile_limits,
     to_uint8,
 )
-from ipstudio.visualization.spectra import radial_profile, spectrum_image, transfer_image
+from ipstudio.visualization.spectra import (
+    radial_profile,
+    spectrum_panel,
+    spectrum_panel_figure,
+    transfer_panel,
+)
 
 OPERATIONS = (
     "Low-pass",
@@ -59,6 +66,8 @@ FILTER_KINDS = {
     "Band-pass": "bandpass",
     "Band-reject": "bandreject",
 }
+#: Approximate on-screen width of one of the three panel columns (wide layout).
+PANEL_WIDTH_PX = 480
 #: Images up to this many pixels get an exact full-resolution spectrum panel.
 EXACT_SPECTRUM_PIXELS = 4_000_000
 WELCH_TILE = 1024
@@ -178,7 +187,16 @@ def _sidebar_controls(
         cutoff = sb.slider("Band centre C (cycles/pixel)", 0.02, 0.6, 0.2, 0.005)
         width = sb.slider("Band width W (cycles/pixel)", 0.005, 0.3, 0.05, 0.005)
         return FilterSpec(FILTER_KINDS[name], family, cutoff, order, width), representation
-    cutoff = sb.slider("Cutoff D0 (cycles/pixel)", 0.005, 0.5, 0.08, 0.005)
+    cutoff = sb.slider(
+        "Cutoff D0 (cycles/pixel)",
+        0.005,
+        0.5,
+        0.08,
+        0.005,
+        help="Spatial period at the cutoff = 1 / D0 pixels. To reproduce a D0 given in "
+        "frequency-index units (as in the original app), use D0 / image size: "
+        "D0 / height for rows, D0 / width for columns.",
+    )
     if name in FILTER_KINDS:
         return FilterSpec(FILTER_KINDS[name], family, cutoff, order), representation
     if name == "High-boost":
@@ -232,8 +250,9 @@ def _show_summary(
     settings: FFTSettings,
     output: RunOutput,
 ) -> None:
+    height, width = image.shape[:2]
     cols = st.columns(4)
-    cols[0].metric("Image size", f"{image.shape[1]} x {image.shape[0]}")
+    cols[0].metric("Image size", f"{width} x {height}")
     cols[1].metric("Kernel reach (padding)", f"{reach} px")
     if isinstance(operation, (FilterSpec, EmphasisFilter)):
         spec = operation if isinstance(operation, FilterSpec) else operation.highpass
@@ -247,7 +266,47 @@ def _show_summary(
         cols[3].metric("Kernel is local", "yes" if local else "no (ringing tails)")
     elif isinstance(operation, NotchFilter):
         cols[2].metric("Notch pairs removed", len(operation.centers))
+
+    acting, label = _acting_period(operation)
+    visible = finest_visible_period(width, PANEL_WIDTH_PX)
+    cols = st.columns(4)
+    if acting is not None:
+        cols[0].metric(
+            label,
+            f"{acting:.1f} px",
+            help="Spatial period at the cutoff (band centre): 1 / cutoff pixels.",
+        )
+    cols[1].metric(
+        "Finest detail the panels show",
+        f"{visible:.0f} px",
+        help="Each panel shows the whole image about "
+        f"{PANEL_WIDTH_PX} pixels wide; anything finer than two screen pixels "
+        "is averaged away.",
+    )
     st.caption(f"Processed as {output.plan.summary} in {output.seconds:.1f} s.")
+    if acting is not None and acting < visible:
+        st.warning(
+            f"This operation changes detail finer than {acting:.1f} px, but at this size the "
+            f"panels show nothing finer than about {visible:.0f} px, so most of the effect is "
+            "invisible above. Use the full-resolution detail view below."
+        )
+
+
+def _acting_period(operation: FrequencyOperation) -> tuple[float | None, str]:
+    """Spatial period (pixels) where the operation acts, and the metric label for it."""
+    if isinstance(operation, EmphasisFilter):
+        return 1.0 / operation.cutoff, "Boosts detail finer than"
+    if isinstance(operation, FilterSpec):
+        labels = {
+            "lowpass": "Removes detail finer than",
+            "highpass": "Keeps only detail finer than",
+            "bandpass": "Keeps a band centred on period",
+            "bandreject": "Removes a band centred on period",
+        }
+        return 1.0 / operation.cutoff, labels[operation.kind]
+    if isinstance(operation, LaplacianSharpening):
+        return 4.0, "Sharpens detail finer than"  # the 3 x 3 stencil acts on 2 to 4 px periods
+    return None, ""
 
 
 def _show_panels(
@@ -261,21 +320,44 @@ def _show_panels(
 ) -> None:
     original = fit_for_display(image, settings.display_max_side)
     lo, hi = percentile_limits(original)
-    spectrum, transfer, filtered, spectrum_label = _spectra(image, operation, representation)
-    image_grid(
+    spectrum, filtered, how = _spectra(image, operation, representation)
+    transfer = transfer_panel(operation.transfer)
+    rows = [
         [
-            ("Original", linear_stretch(original, lo, hi)),
-            (spectrum_label, spectrum),
-            ("Transfer function H (centred, scaled to its maximum)", transfer),
-            ("Result (same display scale as the original)", linear_stretch(output.preview, lo, hi)),
-            ("Filtered spectrum", filtered),
+            ("image", "Original", linear_stretch(original, lo, hi)),
+            ("spectrum", "Log magnitude spectrum", spectrum),
+            ("transfer", "Transfer function H (scaled to its maximum)", transfer),
+        ],
+        [
             (
+                "image",
+                "Result (same display scale as the original)",
+                linear_stretch(output.preview, lo, hi),
+            ),
+            ("spectrum", "Filtered spectrum", filtered),
+            (
+                "image",
                 "Change: result - original (mid-grey = 0)",
                 _difference_image(output.preview - original),
             ),
         ],
-        columns=3,
+    ]
+    for row in rows:
+        for column, (kind, caption, content) in zip(st.columns(3), row, strict=True):
+            if kind == "image":
+                column.image(content, caption=caption, width="stretch")
+            else:
+                cmap = "viridis" if kind == "transfer" else "magma"
+                figure = spectrum_panel_figure(content, caption, cmap=cmap)
+                column.pyplot(figure, width="stretch")
+                plt.close(figure)
+    st.caption(
+        f"Spectra: {how}. Both axes run from -0.5 to 0.5 cycles per pixel at the same "
+        "scale, so a circular filter appears circular whatever the image shape."
     )
+
+    st.subheader("Full-resolution detail")
+    detail_view(image, output.read_window, key="frequency_detail")
     if not padded:
         st.warning("No padding: look for brightness leaking in from the opposite edges.")
     if isinstance(operation, FilterSpec):
@@ -301,28 +383,23 @@ def _show_panels(
 
 
 def _spectra(image: np.ndarray, operation: FrequencyOperation, representation: str):
-    """Spectrum, transfer function and filtered spectrum panels (display arrays)."""
+    """Square spectrum and filtered-spectrum panels, plus a note on how they were computed.
+
+    Both paths remove the mean and apply a Hann window, so small and large images give
+    comparable spectra: exactly, from one FFT of the whole analysis band, for images up to
+    ``EXACT_SPECTRUM_PIXELS``; otherwise averaged over ``WELCH_TILE`` tiles.
+    """
     band_fn = _analysis_band_fn(image, representation)
-    pixels = image.shape[0] * image.shape[1]
-    if pixels <= EXACT_SPECTRUM_PIXELS:
-        analysis = np.asarray(band_fn(image) if band_fn else image, dtype=np.float64)
-        spectrum = fft2(analysis)
-        transfer = operation.transfer(analysis.shape)
-        return (
-            spectrum_image(spectrum),
-            transfer_image(transfer),
-            spectrum_image(spectrum * transfer),
-            "Log magnitude spectrum (centred)",
-        )
-    power = averaged_power_spectrum(image, WELCH_TILE, band=band_fn)
-    transfer = operation.transfer(power.shape)
-    amplitude = np.sqrt(power)
-    return (
-        spectrum_image(amplitude),
-        transfer_image(transfer),
-        spectrum_image(amplitude * np.abs(transfer)),
-        f"Log magnitude spectrum, averaged over {WELCH_TILE} px tiles (centred)",
-    )
+    if image.shape[0] * image.shape[1] <= EXACT_SPECTRUM_PIXELS:
+        analysis = band_fn(image) if band_fn else image
+        amplitude = windowed_amplitude(analysis)
+        how = "exact, from one FFT of the whole image (Hann-windowed)"
+    else:
+        power, tiles = averaged_power_spectrum(image, WELCH_TILE, band=band_fn, return_count=True)
+        amplitude = np.sqrt(power)
+        how = f"averaged over {tiles} tiles of {WELCH_TILE} px (Hann-windowed, Welch)"
+    filtered = amplitude * np.abs(operation.transfer(amplitude.shape))
+    return spectrum_panel(amplitude), spectrum_panel(filtered), how
 
 
 def _difference_image(diff: np.ndarray) -> np.ndarray:

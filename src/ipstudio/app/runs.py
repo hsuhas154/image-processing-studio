@@ -21,7 +21,7 @@ from ipstudio.core.paths import PROCESSED_DIR
 from ipstudio.core.planning import ExecutionPlan, MemoryPolicy, plan_execution
 from ipstudio.core.types import Raster
 from ipstudio.io.block_io import GeoTiffSink
-from ipstudio.io.raster_io import write_geotiff
+from ipstudio.io.raster_io import read_raster, write_geotiff
 from ipstudio.visualization.display import PreviewAccumulator
 
 __all__ = ["APP_RUNS_DIR", "RunOutput", "run_operation", "save_output"]
@@ -53,6 +53,13 @@ class RunOutput:
     seconds: float
     result: np.ndarray | None = None
     path: Path | None = None
+
+    def read_window(self, window: tuple[int, int, int, int]) -> np.ndarray:
+        """Full-resolution output pixels of ``(row, col, height, width)``, from memory or disk."""
+        row, col, height, width = window
+        if self.result is not None:
+            return self.result[row : row + height, col : col + width]
+        return read_raster(self.path, window=window).data
 
 
 def run_operation(

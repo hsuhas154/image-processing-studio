@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,11 +18,19 @@ from ipstudio.io.image_io import SUPPORTED_EXTENSIONS, decode_image
 from ipstudio.io.raster_io import RASTER_EXTENSIONS, read_raster_bytes
 from ipstudio.io.sensors import load_sensors
 from ipstudio.io.tiling import TilePair, load_tile_pair
-from ipstudio.visualization.display import composite, percentile_stretch
+from ipstudio.visualization.display import (
+    composite,
+    fit_for_display,
+    linear_stretch,
+    outline_box,
+    percentile_limits,
+    percentile_stretch,
+)
 
 __all__ = [
     "ImageSource",
     "band_statistics",
+    "detail_view",
     "image_grid",
     "list_tile_pairs",
     "select_image_source",
@@ -180,3 +188,75 @@ def show_tile_pair(pair: TilePair, low: float = 2.0, high: float = 98.0) -> None
         f"MS pixel centres sit at ({dx:+.2f}, {dy:+.2f}) PAN pixels from an edge-aligned grid. "
         "Pan-sharpening compensates for this offset when interpolating MS onto the PAN grid."
     )
+
+
+DETAIL_SIZES = (256, 384, 512)
+
+
+def detail_view(
+    original: np.ndarray,
+    read_result: Callable[[tuple[int, int, int, int]], np.ndarray],
+    *,
+    key: str,
+    locator_side: int = 480,
+) -> None:
+    """Compare original and result at full resolution (1:1) in a movable window.
+
+    Shrunk previews hide every detail finer than a few screen pixels, which is exactly what
+    sharpening and restoration change. This view shows a crop at its native resolution: the
+    original, the result on the same display scale, and the change between them, with a
+    locator showing where the crop sits in the whole image.
+
+    Parameters
+    ----------
+    original : np.ndarray
+        Full-resolution input (any dtype; only the crop is read).
+    read_result : callable
+        Returns the full-resolution output for a ``(row, col, height, width)`` window.
+    key : str
+        Unique widget-key prefix for this view.
+    locator_side : int
+        Longest side of the locator preview.
+    """
+    height, width = original.shape[:2]
+    cols = st.columns([1, 2, 2])
+    size = cols[0].selectbox("Crop (pixels)", DETAIL_SIZES, index=1, key=f"{key}_size")
+    size = min(size, height, width)
+    half = size // 2
+    centre_col = (
+        cols[1].slider("Centre column", half, width - (size - half), width // 2, key=f"{key}_col")
+        if width > size
+        else half
+    )
+    centre_row = (
+        cols[2].slider("Centre row", half, height - (size - half), height // 2, key=f"{key}_row")
+        if height > size
+        else half
+    )
+    window = (centre_row - half, centre_col - half, size, size)
+    row, col = window[:2]
+
+    crop = np.asarray(original[row : row + size, col : col + size], dtype=np.float64)
+    result = np.asarray(read_result(window), dtype=np.float64)
+    lo, hi = percentile_limits(crop)  # local contrast of the crop, shared by both
+    change = result - crop
+    scale = float(np.percentile(np.abs(change), 99)) or 1.0
+    panels = st.columns(3)
+    for column, (caption, image) in zip(
+        panels,
+        [
+            ("Original, 1:1", linear_stretch(crop, lo, hi)),
+            ("Result, 1:1 (same display scale)", linear_stretch(result, lo, hi)),
+            ("Change, 1:1 (mid-grey = 0)", np.clip(0.5 + 0.5 * change / scale, 0.0, 1.0)),
+        ],
+        strict=True,
+    ):
+        column.image(image, caption=caption, width="content")
+
+    locator = fit_for_display(original, locator_side)
+    factor = max(1, int(np.ceil(max(height, width) / locator_side)))
+    locator01 = percentile_stretch(locator, per_band=False)
+    boxed = outline_box(
+        locator01, row // factor, col // factor, (row + size) // factor, (col + size) // factor
+    )
+    st.image(boxed, caption="Where the crop is", width=min(locator_side, boxed.shape[1]))
