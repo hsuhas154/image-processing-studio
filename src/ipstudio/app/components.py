@@ -228,7 +228,8 @@ def detail_view(
     read_result: Callable[[tuple[int, int, int, int]], np.ndarray],
     *,
     key: str,
-    own_result_range: bool = False,
+    result_display: Callable[[np.ndarray], np.ndarray] | None = None,
+    result_label: str = "original's display range",
     locator_side: int = 480,
 ) -> None:
     """Compare original and result at full resolution (1:1) in a movable window.
@@ -246,10 +247,13 @@ def detail_view(
         Returns the full-resolution output for a ``(row, col, height, width)`` window.
     key : str
         Unique widget-key prefix for this view.
-    own_result_range : bool
-        Stretch the result by its own percentiles instead of the original's. The shared range
-        is the honest comparison (brightness changes stay visible); the own range keeps
-        detail readable when the result is much darker or brighter than the original.
+    result_display : callable, optional
+        Maps the result crop to ``[0, 1]`` for display. By default the result is drawn on the
+        original crop's range, the honest comparison (brightness changes stay visible); a
+        function such as its own stretch or an equalization keeps detail readable when the
+        result is much darker or brighter than the original.
+    result_label : str
+        How the result is displayed, for its caption.
     locator_side : int
         Longest side of the locator preview.
     """
@@ -274,8 +278,9 @@ def detail_view(
     crop = np.asarray(original[row : row + size, col : col + size], dtype=np.float64)
     result = np.asarray(read_result(window), dtype=np.float64)
     lo, hi = percentile_limits(crop)  # local contrast of the crop
-    result_lo, result_hi = percentile_limits(result) if own_result_range else (lo, hi)
-    result_caption = "own display range" if own_result_range else "original's display range"
+    shown_result = (
+        result_display(result) if result_display is not None else linear_stretch(result, lo, hi)
+    )
     change = result - crop
     scale = float(np.percentile(np.abs(change), 99)) or 1.0
 
@@ -289,10 +294,7 @@ def detail_view(
         pixel_exact_row(
             [
                 ("Original, 1:1", linear_stretch(crop, lo, hi)),
-                (
-                    f"Result, 1:1 ({result_caption})",
-                    linear_stretch(result, result_lo, result_hi),
-                ),
+                (f"Result, 1:1 ({result_label})", shown_result),
                 ("Change, 1:1 (mid-grey = 0)", np.clip(0.5 + 0.5 * change / scale, 0.0, 1.0)),
                 ("Where the crop is", boxed),
             ]

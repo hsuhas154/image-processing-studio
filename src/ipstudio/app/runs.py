@@ -20,11 +20,12 @@ from ipstudio.core.execution import execute
 from ipstudio.core.paths import PROCESSED_DIR
 from ipstudio.core.planning import ExecutionPlan, MemoryPolicy, plan_execution
 from ipstudio.core.types import Raster
-from ipstudio.io.block_io import GeoTiffSink
+from ipstudio.io.block_io import GeoTiffSink, RasterSource, reduce_raster
 from ipstudio.io.raster_io import read_raster, write_geotiff
+from ipstudio.spatial.histogram import EqualizationMap, array_feed, build_equalization
 from ipstudio.visualization.display import PreviewAccumulator
 
-__all__ = ["APP_RUNS_DIR", "RunOutput", "run_operation", "save_output"]
+__all__ = ["APP_RUNS_DIR", "RunOutput", "result_equalization", "run_operation", "save_output"]
 
 APP_RUNS_DIR = PROCESSED_DIR / "app_runs"
 KEEP_RUNS = 3
@@ -129,6 +130,28 @@ def run_operation(
         report = execute(source, operation, TeeSink(file_sink, preview), plan, nodata=raster.nodata)
     _prune(runs_dir, keep=KEEP_RUNS, protect=path)
     return RunOutput(plan, preview.preview, report.seconds, path=path)
+
+
+def result_equalization(output: RunOutput, *, nodata: float | None = None) -> EqualizationMap:
+    """Equalization mapping of the full-resolution output (not of its preview).
+
+    Two passes over the output: in memory for whole-image runs, block by block from the
+    GeoTIFF for blocked runs, so the cost in memory stays that of one block.
+    """
+    if output.result is not None:
+        data = output.result
+        bands = 1 if data.ndim == 2 else data.shape[2]
+        return build_equalization(array_feed(data), bands, data.dtype, nodata=nodata)
+    source = RasterSource(output.path)
+    try:
+        return build_equalization(
+            lambda update: reduce_raster(source, update),
+            source.n_bands,
+            source.dtype,
+            nodata=nodata,
+        )
+    finally:
+        source.close()
 
 
 def save_output(

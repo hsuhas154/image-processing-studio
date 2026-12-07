@@ -11,6 +11,7 @@ of large images are averaged over tiles (Welch) and labelled as such.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import matplotlib.pyplot as plt
@@ -19,7 +20,7 @@ import pandas as pd
 import streamlit as st
 
 from ipstudio.app.components import detail_view, select_image_source
-from ipstudio.app.runs import RunOutput, run_operation, save_output
+from ipstudio.app.runs import RunOutput, result_equalization, run_operation, save_output
 from ipstudio.core.paths import CONFIG_DIR
 from ipstudio.core.planning import MemoryPolicy, load_memory_policy
 from ipstudio.core.types import Raster
@@ -36,6 +37,7 @@ from ipstudio.frequency.presets import (
 from ipstudio.io.color import LUMA_WEIGHTS
 from ipstudio.io.image_io import encode_image
 from ipstudio.io.tiling import TilePair
+from ipstudio.spatial.histogram import EqualizationMap
 from ipstudio.visualization.display import (
     finest_visible_period,
     fit_for_display,
@@ -51,7 +53,7 @@ from ipstudio.visualization.spectra import (
     zoom_extent,
 )
 
-RESULT_RANGES = ("Original's range", "Result's own range")
+RESULT_DISPLAYS = ("Original's range", "Result's own range", "Equalized")
 OPERATIONS = (
     "Low-pass",
     "High-pass",
@@ -131,8 +133,16 @@ def render() -> None:
         output = _run(signature, selection.raster, block_op, policy, settings.display_max_side)
 
     _show_summary(image, operation, reach, settings, output)
-    _show_panels(image, output, operation, representation, settings, padded=block_op.halo > 0)
-    _show_downloads(selection, output, signature)
+    show_result = _show_panels(
+        image,
+        output,
+        operation,
+        representation,
+        settings,
+        padded=block_op.halo > 0,
+        nodata=selection.raster.nodata,
+    )
+    _show_downloads(selection, output, signature, show_result)
 
 
 def _choose_component(pair: TilePair, label: str) -> Selection:
@@ -334,24 +344,12 @@ def _show_panels(
     settings: FFTSettings,
     *,
     padded: bool,
-) -> None:
-    own_range = (
-        st.radio(
-            "Result display range",
-            RESULT_RANGES,
-            horizontal=True,
-            key="frequency_result_range",
-            help="The original's range is the honest comparison: a result that is darker or "
-            "brighter than the original looks it. The result's own range stretches the result "
-            "by its own percentiles, so its detail stays readable (for example after "
-            "high-frequency emphasis with k1 < 1, which darkens the image).",
-        )
-        == RESULT_RANGES[1]
-    )
+    nodata: float | None,
+) -> Callable[[np.ndarray], np.ndarray]:
+    """Draw the overview and detail panels; returns the display mapping used for the result."""
     original = fit_for_display(image, settings.display_max_side)
     lo, hi = percentile_limits(original)
-    result_lo, result_hi = percentile_limits(output.preview) if own_range else (lo, hi)
-    result_caption = "own display range" if own_range else "original's display range"
+    show_result, show_crop, result_label = _result_display(output, nodata, lo, hi)
     spectrum, filtered, how = _spectra(image, operation, representation)
     gains, extent = _transfer_gains(operation)
     zoom = "" if extent == 0.5 else f", zoomed to +-{extent:g}"
@@ -362,11 +360,7 @@ def _show_panels(
             ("transfer", f"Transfer function |H|{zoom}", gains),
         ],
         [
-            (
-                "image",
-                f"Result ({result_caption})",
-                linear_stretch(output.preview, result_lo, result_hi),
-            ),
+            ("image", f"Result ({result_label})", show_result(output.preview)),
             ("spectrum", "Filtered spectrum", filtered),
             (
                 "image",
@@ -406,7 +400,13 @@ def _show_panels(
     )
 
     st.subheader("Full-resolution detail")
-    detail_view(image, output.read_window, key="frequency_detail", own_result_range=own_range)
+    detail_view(
+        image,
+        output.read_window,
+        key="frequency_detail",
+        result_display=show_crop,
+        result_label=result_label,
+    )
     if not padded:
         st.warning("No padding: look for brightness leaking in from the opposite edges.")
     if isinstance(operation, FilterSpec):
@@ -429,6 +429,7 @@ def _show_panels(
             "Regular ground structures (crop rows, greenhouses) also produce peaks; "
             "check the spectrum before removing them."
         )
+    return show_result
 
 
 def _spectra(image: np.ndarray, operation: FrequencyOperation, representation: str):
@@ -451,6 +452,58 @@ def _spectra(image: np.ndarray, operation: FrequencyOperation, representation: s
     return spectrum_panel(amplitude), spectrum_panel(filtered), how
 
 
+RESULT_LABELS = ("original's display range", "own display range", "equalized")
+
+
+def _choose_result_display() -> int:
+    """Ask how to display the result; returns the index into ``RESULT_DISPLAYS``."""
+    choice = st.radio(
+        "Result display",
+        RESULT_DISPLAYS,
+        horizontal=True,
+        key="frequency_result_display",
+        help="Original's range: the honest comparison, so a result darker or brighter than "
+        "the original looks it. Result's own range: stretched by its own percentiles, so its "
+        "detail stays readable (for example after high-frequency emphasis with k1 < 1, which "
+        "darkens the image). Equalized: histogram equalization of the full-resolution result, "
+        "the textbook follow-up to high-frequency emphasis. Display only: saved values are "
+        "never changed.",
+    )
+    return RESULT_DISPLAYS.index(choice)
+
+
+def _result_display(output: RunOutput, nodata, lo: np.ndarray, hi: np.ndarray):
+    """Display mappings of the result (overview, detail crop) and their caption label.
+
+    Stretches follow the image they are drawn from: the overview uses the whole image's
+    percentiles and the detail view the crop's own (``None`` there means the original crop's
+    range). Equalization is one global mapping from the full-resolution result, used for both.
+    """
+    index = _choose_result_display()
+    if index == 1:
+        r_lo, r_hi = percentile_limits(output.preview)
+        return (
+            lambda data: linear_stretch(data, r_lo, r_hi),
+            lambda crop: linear_stretch(crop, *percentile_limits(crop)),
+            RESULT_LABELS[1],
+        )
+    if index == 2:
+        mapping = _equalization(output, nodata)
+        return mapping.apply, mapping.apply, RESULT_LABELS[2]
+    return (lambda data: linear_stretch(data, lo, hi)), None, RESULT_LABELS[0]
+
+
+def _equalization(output: RunOutput, nodata) -> EqualizationMap:
+    """Equalization mapping of the current result, computed once per result."""
+    signature = st.session_state.get("frequency_signature")
+    cached = st.session_state.get("frequency_equalization")
+    if cached is None or cached[0] != signature:
+        with st.spinner("Building the equalization mapping from the full-resolution result..."):
+            cached = (signature, result_equalization(output, nodata=nodata))
+        st.session_state["frequency_equalization"] = cached
+    return cached[1]
+
+
 def _transfer_gains(operation: FrequencyOperation) -> tuple[np.ndarray, float]:
     """Return the transfer panel's true gains and half-width, zoomed for radial filters."""
     if isinstance(operation, FilterSpec):
@@ -468,11 +521,15 @@ def _difference_image(diff: np.ndarray) -> np.ndarray:
     return np.clip(0.5 + 0.5 * diff / scale, 0.0, 1.0)
 
 
-def _show_downloads(selection: Selection, output: RunOutput, signature: str) -> None:
+def _show_downloads(
+    selection: Selection,
+    output: RunOutput,
+    signature: str,
+    show_result: Callable[[np.ndarray], np.ndarray],
+) -> None:
+    """Offer the preview as shown (PNG) and the unaltered full-resolution values (GeoTIFF)."""
     st.subheader("Save output")
-    original = fit_for_display(selection.raster.data)
-    lo, hi = percentile_limits(original)
-    preview = to_uint8(linear_stretch(output.preview, lo, hi))
+    preview = to_uint8(show_result(output.preview))
     if preview.ndim == 3 and preview.shape[2] not in (1, 3):
         preview = preview[:, :, :3]
     cols = st.columns(2)

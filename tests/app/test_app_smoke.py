@@ -78,7 +78,8 @@ def test_detail_view_renders():
             image,
             lambda w: image[w[0] : w[0] + w[2], w[1] : w[1] + w[3]] * 0.3,
             key="own",
-            own_result_range=True,
+            result_display=lambda crop: np.clip(crop / 255.0, 0.0, 1.0),
+            result_label="own display range",
         )
 
     app = AppTest.from_function(page, default_timeout=60).run()
@@ -113,3 +114,19 @@ def test_acting_period_labels():
     period, label = _acting_period(FilterSpec("bandreject", "gaussian", 0.25, width=0.05))
     assert period == 4.0 and "band" in label
     assert _acting_period(LaplacianSharpening(0.5))[0] == 4.0
+
+
+def test_result_display_choices_render():
+    def page():
+        from ipstudio.app.views import frequency_domain
+
+        frequency_domain.render()
+
+    app = AppTest.from_function(page, default_timeout=120).run()
+    radios = [r for r in app.radio if r.label == "Result display"]
+    if not radios:  # no tile pairs on this machine: input prompt only
+        return
+    for choice in ("Result's own range", "Equalized", "Original's range"):
+        radios[0].set_value(choice).run()
+        assert not app.exception, choice
+        radios = [r for r in app.radio if r.label == "Result display"]

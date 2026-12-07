@@ -1,7 +1,8 @@
 import numpy as np
+import pytest
 from affine import Affine
 
-from ipstudio.app.runs import run_operation, save_output
+from ipstudio.app.runs import result_equalization, run_operation, save_output
 from ipstudio.core.planning import MemoryPolicy
 from ipstudio.core.types import Raster
 from ipstudio.frequency.highboost import EmphasisFilter
@@ -61,3 +62,18 @@ def test_read_window_matches_between_strategies(tmp_path, rng):
     a, b = whole.read_window(window), blocked.read_window(window)
     assert a.shape == b.shape == (64, 80, 3)
     assert np.abs(a - b).max() < 2e-3 * 255
+
+
+def test_equalization_of_whole_and_blocked_results_agree(tmp_path, rng):
+    raster = make_raster(rng)
+    op = to_block_operation(EmphasisFilter("gaussian", 0.05, 0.3, 2.0))
+    policy = MemoryPolicy(block_sizes=(256,))
+    whole = run_operation(raster, op, policy, signature="w", runs_dir=tmp_path, force="whole")
+    blocked = run_operation(raster, op, policy, signature="b", runs_dir=tmp_path, force="blocked")
+    from_memory = result_equalization(whole)
+    from_disk = result_equalization(blocked)
+    sample = whole.result[::37, ::41]
+    # The disk copy is float32; the two mappings agree to well within one grey level.
+    assert np.abs(from_memory.apply(sample) - from_disk.apply(sample)).max() < 2e-3
+    shown = from_memory.apply(whole.result)
+    assert np.quantile(shown, 0.5) == pytest.approx(0.5, abs=0.01)
