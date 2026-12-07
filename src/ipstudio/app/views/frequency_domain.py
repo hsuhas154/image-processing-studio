@@ -300,25 +300,32 @@ def _show_summary(
 
     acting, label = _acting_period(operation)
     visible = finest_visible_period(width, PANEL_WIDTH_PX)
-    cols = st.columns(4)
+    # Filled left to right, so no slot is left empty when an operation has no acting period.
+    metrics = []
     if acting is not None:
-        cols[0].metric(
-            label,
-            f"{acting:.1f} px",
-            help="Spatial period at the cutoff (band centre): 1 / cutoff pixels.",
+        metrics.append(
+            (
+                label,
+                f"{acting:.1f} px",
+                "Spatial period where the operation acts: 1 / frequency, in pixels (the cutoff, "
+                "band centre or notch position).",
+            )
         )
-    cols[1].metric(
-        "Finest detail the panels show",
-        f"{visible:.0f} px",
-        help="Each panel shows the whole image about "
-        f"{PANEL_WIDTH_PX} pixels wide; anything finer than two screen pixels "
-        "is averaged away.",
+    metrics.append(
+        (
+            "Finest detail the panels show",
+            f"{visible:.0f} px",
+            f"Each panel shows the whole image about {PANEL_WIDTH_PX} pixels wide; anything "
+            "finer than two screen pixels is averaged away.",
+        )
     )
+    for column, (name, value, help_text) in zip(st.columns(4), metrics, strict=False):
+        column.metric(name, value, help=help_text)
     st.caption(f"Processed as {output.plan.summary} in {output.seconds:.1f} s.")
     if acting is not None and acting < visible:
         st.warning(
-            f"This operation changes detail finer than {acting:.1f} px, but at this size the "
-            f"panels show nothing finer than about {visible:.0f} px, so most of the effect is "
+            f"This operation acts at a period of {acting:.1f} px, but at this size the panels "
+            f"show nothing finer than about {visible:.0f} px, so most of the effect is "
             "invisible above. Use the full-resolution detail view below."
         )
 
@@ -337,6 +344,12 @@ def _acting_period(operation: FrequencyOperation) -> tuple[float | None, str]:
         return 1.0 / operation.cutoff, labels[operation.kind]
     if isinstance(operation, LaplacianSharpening):
         return 4.0, "Sharpens detail finer than"  # the 3 x 3 stencil acts on 2 to 4 px periods
+    if isinstance(operation, NotchFilter):
+        period = min(1.0 / float(np.hypot(fu, fv)) for fu, fv in operation.centers)
+        action = "Removes" if operation.kind == "reject" else "Keeps only"
+        if len(operation.centers) == 1:
+            return period, f"{action} a pattern with period"
+        return period, f"{action} patterns down to period"
     return None, ""
 
 

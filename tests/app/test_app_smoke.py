@@ -106,6 +106,7 @@ def test_acting_period_labels():
     from ipstudio.app.views.frequency_domain import _acting_period
     from ipstudio.frequency.frequency_filters import FilterSpec
     from ipstudio.frequency.highboost import EmphasisFilter, LaplacianSharpening
+    from ipstudio.frequency.notch import NotchFilter
 
     assert _acting_period(EmphasisFilter.highboost("gaussian", 0.08, 2.0)) == (
         12.5,
@@ -114,6 +115,10 @@ def test_acting_period_labels():
     period, label = _acting_period(FilterSpec("bandreject", "gaussian", 0.25, width=0.05))
     assert period == 4.0 and "band" in label
     assert _acting_period(LaplacianSharpening(0.5))[0] == 4.0
+    one = NotchFilter(centers=((0.0, 0.25),), radius=0.02)
+    assert _acting_period(one) == (4.0, "Removes a pattern with period")
+    two = NotchFilter(centers=((0.0, 0.25), (0.1, 0.0)), radius=0.02, kind="pass")
+    assert _acting_period(two) == (4.0, "Keeps only patterns down to period")
 
 
 def test_result_display_choices_render():
