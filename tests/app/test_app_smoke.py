@@ -34,3 +34,14 @@ def test_scene_browser_renders():
     app = AppTest.from_function(page, default_timeout=120).run()
     assert not app.exception
     assert app.title[0].value == "Scene Browser"
+
+
+def test_tile_listing_ignores_unrelated_json(tmp_path):
+    from ipstudio.app.components import list_tile_pairs
+
+    (tmp_path / "spot6_7").mkdir()
+    (tmp_path / "filtered").mkdir()
+    for suffix in ("_pan.tif", "_ms.tif", ".json"):
+        (tmp_path / "spot6_7" / f"tile{suffix}").write_bytes(b"")
+    (tmp_path / "filtered" / "run_record.json").write_text("{}", encoding="utf-8")
+    assert list(list_tile_pairs(tmp_path)) == ["spot6_7/tile"]

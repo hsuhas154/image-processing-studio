@@ -39,10 +39,16 @@ class ImageSource:
 
 
 def list_tile_pairs(root: Path = PROCESSED_DIR) -> dict[str, tuple[Path, str]]:
-    """Map ``"<sensor>/<tile>"`` to ``(folder, tile name)`` for every saved tile pair."""
+    """Map ``"<sensor>/<tile>"`` to ``(folder, tile name)`` for every complete saved tile pair.
+
+    Only JSON files with both ``<name>_pan.tif`` and ``<name>_ms.tif`` next to them count, so
+    run records of other tools in ``data/processed`` are ignored.
+    """
     return {
         f"{meta.parent.name}/{meta.stem}": (meta.parent, meta.stem)
         for meta in sorted(root.glob("*/*.json"))
+        if (meta.parent / f"{meta.stem}_pan.tif").is_file()
+        and (meta.parent / f"{meta.stem}_ms.tif").is_file()
     }
 
 
