@@ -273,8 +273,9 @@ def _show_summary(
         d0_rows, d0_cols = spec.index_units(image.shape[:2])
         cols[2].metric(
             "Textbook D0 (index units)",
-            f"{d0_rows:.1f} / {d0_cols:.1f}",
-            help="D0 = cutoff x size, for rows / columns of this image.",
+            f"{d0_cols:.1f} x {d0_rows:.1f}",
+            help="D0 = cutoff x size: across the width x down the height, in the same order "
+            "as the image size.",
         )
         local = smooth_part_reach(spec, tolerance=settings.tolerance)[1]
         cols[3].metric("Kernel is local", "yes" if local else "no (ringing tails)")
