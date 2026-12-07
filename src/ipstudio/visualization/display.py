@@ -16,7 +16,14 @@ import numpy as np
 from ipstudio.core.types import Raster
 from ipstudio.core.validation import as_float_image, ensure_in_range
 
-__all__ = ["composite", "fit_for_display", "percentile_stretch", "to_uint8"]
+__all__ = [
+    "composite",
+    "fit_for_display",
+    "linear_stretch",
+    "percentile_limits",
+    "percentile_stretch",
+    "to_uint8",
+]
 
 
 def percentile_stretch(
@@ -100,3 +107,27 @@ def fit_for_display(image: np.ndarray, max_side: int = 2048) -> np.ndarray:
     return cv2.resize(
         np.ascontiguousarray(image, dtype=np.float32), size, interpolation=cv2.INTER_AREA
     ).astype(np.float64)
+
+
+def percentile_limits(
+    image: np.ndarray, low: float = 2.0, high: float = 98.0, *, per_band: bool = False
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the ``low`` and ``high`` percentiles (per band, or shared across bands)."""
+    image = as_float_image(image)
+    data = image if image.ndim == 3 else image[:, :, None]
+    samples = data.reshape(-1, data.shape[2])
+    if per_band:
+        lo, hi = np.percentile(samples, [low, high], axis=0)
+    else:
+        lo, hi = np.percentile(samples, [low, high])
+        lo, hi = np.full(data.shape[2], lo), np.full(data.shape[2], hi)
+    return lo, hi
+
+
+def linear_stretch(image: np.ndarray, lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
+    """Map ``[lo, hi]`` to ``[0, 1]`` and clip; use limits from a reference image to compare."""
+    image = as_float_image(image)
+    data = image if image.ndim == 3 else image[:, :, None]
+    span = np.where(hi > lo, hi - lo, 1.0)
+    out = np.clip((data - lo) / span, 0.0, 1.0)
+    return out if image.ndim == 3 else out[:, :, 0]

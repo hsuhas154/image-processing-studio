@@ -53,3 +53,12 @@ def test_integer_cast_clips(tmp_path):
     raster = Raster(np.array([[-5.0, 70000.0]]), ("pan",), source_dtype="uint16")
     back = read_raster(write_geotiff(tmp_path / "c.tif", raster))
     assert back.data.tolist() == [[0.0, 65535.0]]
+
+
+def test_geotiff_bytes_round_trip(geotiff):
+    from ipstudio.io.raster_io import geotiff_bytes, read_raster_bytes
+
+    _, original = geotiff
+    back = read_raster_bytes(geotiff_bytes(original, "uint16"))
+    np.testing.assert_array_equal(back.data, original.data)
+    assert back.band_names == original.band_names and back.crs == "EPSG:32631"

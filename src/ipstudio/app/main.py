@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import streamlit as st
 
-from ipstudio.app.views import data_explorer, home, scene_browser
+from ipstudio.app.views import data_explorer, frequency_domain, home, scene_browser
 
 
 def main() -> None:
@@ -22,6 +22,9 @@ def main() -> None:
         "Data": [
             st.Page(scene_browser.render, title="Scene Browser", url_path="scenes"),
             st.Page(data_explorer.render, title="Data Explorer", url_path="data"),
+        ],
+        "Processing": [
+            st.Page(frequency_domain.render, title="Frequency Domain", url_path="frequency"),
         ],
     }
     st.navigation(pages).run()

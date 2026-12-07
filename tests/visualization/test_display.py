@@ -36,3 +36,13 @@ def test_composite_and_uint8():
     assert to_uint8(np.array([0.0, 0.5, 1.0])).tolist() == [0, 128, 255]
     with pytest.raises(ValueError, match="low must be < high"):
         percentile_stretch(data, 50, 50)
+
+
+def test_shared_limits_reveal_brightness_change():
+    from ipstudio.visualization.display import linear_stretch, percentile_limits
+
+    original = np.linspace(0, 100, 400).reshape(20, 20)
+    darker = original * 0.5
+    lo, hi = percentile_limits(original, 0, 100)
+    assert linear_stretch(darker, lo, hi).max() == pytest.approx(0.5)
+    assert percentile_stretch(darker, 0, 100).max() == 1.0  # independent stretch hides it

@@ -28,6 +28,7 @@ __all__ = [
     "PixelWindow",
     "RasterInfo",
     "describe_raster",
+    "geotiff_bytes",
     "read_raster",
     "read_raster_bytes",
     "write_geotiff",
@@ -235,3 +236,26 @@ def _cast(data: np.ndarray, dtype: np.dtype) -> np.ndarray:
         info = np.iinfo(dtype)
         return np.clip(np.rint(data), info.min, info.max).astype(dtype)
     return data.astype(dtype)
+
+
+def geotiff_bytes(raster: Raster, dtype: str = "float32") -> bytes:
+    """Encode a raster as GeoTIFF in memory (for downloads), keeping georeferencing."""
+    data = raster.data if raster.data.ndim == 3 else raster.data[:, :, None]
+    profile = {
+        "driver": "GTiff",
+        "height": raster.height,
+        "width": raster.width,
+        "count": raster.n_bands,
+        "dtype": dtype,
+        "transform": raster.transform or Affine.identity(),
+        "crs": raster.crs,
+        "compress": "deflate",
+    }
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", NotGeoreferencedWarning)
+        with MemoryFile() as memfile:
+            with memfile.open(**profile) as dst:
+                dst.write(np.moveaxis(_cast(data, np.dtype(dtype)), -1, 0))
+                for index, name in enumerate(raster.band_names, start=1):
+                    dst.set_band_description(index, name)
+            return memfile.read()
