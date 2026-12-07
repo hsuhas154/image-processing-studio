@@ -7,7 +7,6 @@ from ipstudio.frequency.notch import (
     NotchFilter,
     PeriodicPeak,
     detect_periodic_peaks,
-    detection_amplitude,
 )
 
 N = 256
@@ -134,18 +133,22 @@ def test_averaged_spectrum_reports_tile_count(rng):
     assert small.shape == (256, 256)
 
 
-def test_detection_amplitude_matches_the_detectors_choice(rng):
-    from ipstudio.frequency.fft_engine import averaged_power_spectrum, windowed_amplitude
+def test_analysis_amplitude_chooses_exact_or_averaged(rng):
+    from ipstudio.frequency.fft_engine import (
+        analysis_amplitude,
+        averaged_power_spectrum,
+        windowed_amplitude,
+    )
 
     small = rng.normal(size=(300, 400))
-    amplitude, how = detection_amplitude(small, tile=512)
+    amplitude, how = analysis_amplitude(small, tile=512)
     np.testing.assert_allclose(amplitude, windowed_amplitude(small))
     assert how.startswith("exact")
     # Wider than the tile on one side only: averaged over square tiles of the shorter side.
     wide = rng.normal(size=(300, 700))
-    amplitude, how = detection_amplitude(wide, tile=512)
+    amplitude, how = analysis_amplitude(wide, tile=512)
     assert amplitude.shape == (300, 300)
     np.testing.assert_allclose(amplitude**2, averaged_power_spectrum(wide, 512), rtol=1e-12)
     assert how == "averaged over 3 tiles of 300 px (Hann-windowed, Welch)"
     with pytest.raises(ValueError):
-        detection_amplitude(rng.normal(size=(64, 64, 3)))
+        analysis_amplitude(rng.normal(size=(64, 64, 3)))

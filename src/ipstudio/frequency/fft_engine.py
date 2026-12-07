@@ -36,6 +36,7 @@ import scipy.fft
 from ipstudio.core.validation import as_float_image, ensure_2d
 
 __all__ = [
+    "analysis_amplitude",
     "averaged_power_spectrum",
     "center",
     "combine_magnitude_phase",
@@ -325,3 +326,44 @@ def averaged_power_spectrum(
         total += np.abs(np.fft.fft2(values)) ** 2
     mean = total / len(positions)
     return (mean, len(positions)) if return_count else mean
+
+
+def analysis_amplitude(
+    image: np.ndarray,
+    *,
+    tile: int = 1024,
+    band: Callable[[np.ndarray], np.ndarray] | None = None,
+) -> tuple[np.ndarray, str]:
+    """Amplitude spectrum used for analysis and display, and how it was computed.
+
+    One rule for every spectrum the package shows or analyses (the periodic-noise detector and
+    the app's panels alike): images larger than ``tile`` along either axis use the square root
+    of the averaged power spectrum of Hann-windowed tiles (:func:`averaged_power_spectrum`,
+    Welch); smaller ones a single Hann-windowed FFT of the whole image. Both remove the mean
+    first, so the two cases are comparable.
+
+    Parameters
+    ----------
+    image : np.ndarray
+        Single-band image, or multi-band with ``band``.
+    tile : int
+        Tile side for the averaged spectrum (also the size above which it is used).
+    band : callable, optional
+        Maps an ``(h, w, B)`` array to the 2-D array to analyse (for example luma).
+
+    Returns
+    -------
+    amplitude : np.ndarray
+        Unshifted amplitude spectrum (``tile x tile`` or smaller when averaged).
+    description : str
+        Short description of the computation, for captions.
+    """
+    image = np.asarray(image)
+    if image.ndim == 3 and band is None:
+        raise ValueError("Multi-band input needs a band function (for example luma).")
+    if max(image.shape[:2]) > tile:
+        power, count = averaged_power_spectrum(image, tile, band=band, return_count=True)
+        size = power.shape[0]
+        return np.sqrt(power), f"averaged over {count} tiles of {size} px (Hann-windowed, Welch)"
+    data = ensure_2d(as_float_image(band(image) if band is not None else image), "image")
+    return windowed_amplitude(data), "exact, from one FFT of the whole image (Hann-windowed)"

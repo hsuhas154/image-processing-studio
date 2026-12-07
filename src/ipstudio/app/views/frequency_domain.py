@@ -24,10 +24,10 @@ from ipstudio.app.runs import RunOutput, result_equalization, run_operation, sav
 from ipstudio.core.paths import CONFIG_DIR
 from ipstudio.core.planning import MemoryPolicy, load_memory_policy
 from ipstudio.core.types import Raster
-from ipstudio.frequency.fft_engine import averaged_power_spectrum, windowed_amplitude
+from ipstudio.frequency.fft_engine import analysis_amplitude
 from ipstudio.frequency.frequency_filters import FilterSpec, smooth_part_reach
 from ipstudio.frequency.highboost import EmphasisFilter, LaplacianSharpening
-from ipstudio.frequency.notch import NotchFilter, detect_periodic_peaks, detection_amplitude
+from ipstudio.frequency.notch import NotchFilter, detect_periodic_peaks
 from ipstudio.frequency.presets import (
     FFTSettings,
     FrequencyOperation,
@@ -72,8 +72,6 @@ FILTER_KINDS = {
 }
 #: Approximate on-screen width of one of the three panel columns (wide layout).
 PANEL_WIDTH_PX = 480
-#: Images up to this many pixels get an exact full-resolution spectrum panel.
-EXACT_SPECTRUM_PIXELS = 4_000_000
 WELCH_TILE = 1024
 # Frequencies step by 0.005: show three decimals (the default of two shows 0.025 as 0.03).
 FREQUENCY_FORMAT = "%.3f"
@@ -452,25 +450,18 @@ def _show_panels(
 def _spectra(image: np.ndarray, operation: FrequencyOperation, representation: str):
     """Square spectrum and filtered-spectrum panels, plus a note on how they were computed.
 
-    Both paths remove the mean and apply a Hann window, so small and large images give
-    comparable spectra: exactly, from one FFT of the whole analysis band, for images up to
-    ``EXACT_SPECTRUM_PIXELS``; otherwise averaged over ``WELCH_TILE`` tiles.
+    The spectrum follows :func:`~ipstudio.frequency.fft_engine.analysis_amplitude`, the rule the
+    periodic-noise detector also uses: exact (one FFT of the whole analysis band) up to
+    ``WELCH_TILE`` pixels on a side, otherwise averaged over ``WELCH_TILE`` tiles.
     """
-    amplitude, how = _analysis_amplitude(image, representation)
+    amplitude, how = _amplitude(image, representation)
     filtered = amplitude * np.abs(operation.transfer(amplitude.shape))
     return spectrum_panel(amplitude), spectrum_panel(filtered), how
 
 
-def _analysis_amplitude(image: np.ndarray, representation: str) -> tuple[np.ndarray, str]:
-    """Amplitude spectrum of the analysis band (unshifted) and how it was computed."""
-    band_fn = _analysis_band_fn(image, representation)
-    if image.shape[0] * image.shape[1] <= EXACT_SPECTRUM_PIXELS:
-        analysis = band_fn(image) if band_fn else image
-        return windowed_amplitude(
-            analysis
-        ), "exact, from one FFT of the whole image (Hann-windowed)"
-    power, tiles = averaged_power_spectrum(image, WELCH_TILE, band=band_fn, return_count=True)
-    return np.sqrt(power), f"averaged over {tiles} tiles of {WELCH_TILE} px (Hann-windowed, Welch)"
+def _amplitude(image: np.ndarray, representation: str) -> tuple[np.ndarray, str]:
+    """Spectrum of the analysis band, by the same rule the periodic-noise detector uses."""
+    return analysis_amplitude(image, tile=WELCH_TILE, band=_analysis_band_fn(image, representation))
 
 
 def _show_input_only(image: np.ndarray, representation: str, settings: FFTSettings) -> None:
@@ -480,9 +471,7 @@ def _show_input_only(image: np.ndarray, representation: str, settings: FFTSettin
     judge the verdict, or to decide to lower the threshold.
     """
     original = fit_for_display(image, settings.display_max_side)
-    amplitude, how = detection_amplitude(
-        image, tile=WELCH_TILE, band=_analysis_band_fn(image, representation)
-    )
+    amplitude, how = _amplitude(image, representation)
     cols = st.columns(3)
     cols[0].image(
         linear_stretch(original, *percentile_limits(original)), caption="Original", width="stretch"

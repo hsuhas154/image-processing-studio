@@ -33,13 +33,7 @@ from typing import Literal
 import numpy as np
 
 from ipstudio.core.blocks import BlockOperation
-from ipstudio.core.validation import as_float_image, ensure_2d
-from ipstudio.frequency.fft_engine import (
-    averaged_power_spectrum,
-    frequency_grid,
-    radial_frequency,
-    windowed_amplitude,
-)
+from ipstudio.frequency.fft_engine import analysis_amplitude, frequency_grid, radial_frequency
 from ipstudio.frequency.frequency_filters import (
     FilterFamily,
     FilterSpec,
@@ -48,7 +42,7 @@ from ipstudio.frequency.frequency_filters import (
     frequency_memory_model,
 )
 
-__all__ = ["NotchFilter", "PeriodicPeak", "detect_periodic_peaks", "detection_amplitude"]
+__all__ = ["NotchFilter", "PeriodicPeak", "detect_periodic_peaks"]
 
 
 @dataclass(frozen=True)
@@ -141,36 +135,6 @@ class NotchFilter:
         )
 
 
-def detection_amplitude(
-    image: np.ndarray,
-    *,
-    tile: int = 1024,
-    band: Callable[[np.ndarray], np.ndarray] | None = None,
-) -> tuple[np.ndarray, str]:
-    """Amplitude spectrum that :func:`detect_periodic_peaks` analyses, and how it was made.
-
-    Images larger than ``tile`` along either axis use the square-root of the averaged power
-    spectrum of Hann-windowed tiles (Welch); smaller ones one Hann-windowed FFT of the whole
-    image. Displays that claim to show "the spectrum the detector examined" must use this.
-
-    Returns
-    -------
-    amplitude : np.ndarray
-        Unshifted amplitude spectrum.
-    description : str
-        Short description of the computation, for captions.
-    """
-    image = np.asarray(image)
-    if image.ndim == 3 and band is None:
-        raise ValueError("Multi-band input needs a band function (for example luma).")
-    if max(image.shape[:2]) > tile:
-        power, count = averaged_power_spectrum(image, tile, band=band, return_count=True)
-        size = power.shape[0]
-        return np.sqrt(power), f"averaged over {count} tiles of {size} px (Hann-windowed, Welch)"
-    data = ensure_2d(as_float_image(band(image) if band is not None else image), "image")
-    return windowed_amplitude(data), "exact, from one FFT of the whole image (Hann-windowed)"
-
-
 def detect_periodic_peaks(
     image: np.ndarray,
     *,
@@ -219,7 +183,7 @@ def detect_periodic_peaks(
     list of PeriodicPeak
         One entry per symmetric pair (the member with ``fu > 0``, or ``fu == 0, fv > 0``).
     """
-    amplitude, _ = detection_amplitude(image, tile=tile, band=band)
+    amplitude, _ = analysis_amplitude(image, tile=tile, band=band)
     if max(np.asarray(image).shape[:2]) > tile:
         log_mag = 0.5 * np.log1p(amplitude**2)  # log of the averaged power's amplitude
     else:
