@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import html
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,7 +16,7 @@ from ipstudio.core.blocks import block_grid
 from ipstudio.core.paths import CONFIG_DIR, PROCESSED_DIR
 from ipstudio.core.statistics import HistogramAccumulator, MomentsAccumulator
 from ipstudio.core.types import Raster
-from ipstudio.io.image_io import SUPPORTED_EXTENSIONS, decode_image
+from ipstudio.io.image_io import SUPPORTED_EXTENSIONS, decode_image, encode_image
 from ipstudio.io.raster_io import RASTER_EXTENSIONS, read_raster_bytes
 from ipstudio.io.sensors import load_sensors
 from ipstudio.io.tiling import TilePair, load_tile_pair
@@ -25,6 +27,7 @@ from ipstudio.visualization.display import (
     outline_box,
     percentile_limits,
     percentile_stretch,
+    to_uint8,
 )
 
 __all__ = [
@@ -33,6 +36,7 @@ __all__ = [
     "detail_view",
     "image_grid",
     "list_tile_pairs",
+    "pixel_exact_row",
     "select_image_source",
     "show_tile_pair",
 ]
@@ -193,6 +197,32 @@ def show_tile_pair(pair: TilePair, low: float = 2.0, high: float = 98.0) -> None
 DETAIL_SIZES = (256, 384, 512)
 
 
+def pixel_exact_row(panels: Sequence[tuple[str, np.ndarray]]) -> str:
+    """HTML for captioned images shown pixel for pixel, side by side.
+
+    ``st.image`` shrinks an image to its column, which would silently turn a 1:1 view into a
+    reduced one. Here every image keeps its own width in CSS pixels (one image pixel per CSS
+    pixel); panels that do not fit beside each other wrap onto the next line instead.
+
+    Parameters
+    ----------
+    panels : sequence of (str, np.ndarray)
+        Caption and [0, 1] image (2-D or RGB) of each panel.
+    """
+    figures = []
+    for caption, image01 in panels:
+        height, width = image01.shape[:2]
+        data = base64.b64encode(encode_image(to_uint8(image01), ".png")).decode("ascii")
+        figures.append(
+            f'<figure style="margin:0; flex:none; width:{width}px">'
+            f'<img src="data:image/png;base64,{data}" alt="{html.escape(caption)}" '
+            f'style="display:block; width:{width}px; height:{height}px; max-width:none">'
+            '<figcaption style="text-align:center; font-size:0.875rem; opacity:0.6; '
+            f'margin-top:0.35rem">{html.escape(caption)}</figcaption></figure>'
+        )
+    return f'<div style="display:flex; flex-wrap:wrap; gap:1rem">{"".join(figures)}</div>'
+
+
 def detail_view(
     original: np.ndarray,
     read_result: Callable[[tuple[int, int, int, int]], np.ndarray],
@@ -241,17 +271,15 @@ def detail_view(
     lo, hi = percentile_limits(crop)  # local contrast of the crop, shared by both
     change = result - crop
     scale = float(np.percentile(np.abs(change), 99)) or 1.0
-    panels = st.columns(3)
-    for column, (caption, image) in zip(
-        panels,
-        [
-            ("Original, 1:1", linear_stretch(crop, lo, hi)),
-            ("Result, 1:1 (same display scale)", linear_stretch(result, lo, hi)),
-            ("Change, 1:1 (mid-grey = 0)", np.clip(0.5 + 0.5 * change / scale, 0.0, 1.0)),
-        ],
-        strict=True,
-    ):
-        column.image(image, caption=caption, width="content")
+    st.html(
+        pixel_exact_row(
+            [
+                ("Original, 1:1", linear_stretch(crop, lo, hi)),
+                ("Result, 1:1 (same display scale)", linear_stretch(result, lo, hi)),
+                ("Change, 1:1 (mid-grey = 0)", np.clip(0.5 + 0.5 * change / scale, 0.0, 1.0)),
+            ]
+        )
+    )
 
     locator = fit_for_display(original, locator_side)
     factor = max(1, int(np.ceil(max(height, width) / locator_side)))

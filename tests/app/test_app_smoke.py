@@ -80,6 +80,21 @@ def test_detail_view_renders():
     assert len(app.get("imgs")) >= 1 or len(app.columns) >= 3
 
 
+def test_pixel_exact_row_keeps_native_size():
+    import numpy as np
+
+    from ipstudio.app.components import pixel_exact_row
+
+    grey = np.zeros((300, 512))
+    rgb = np.ones((200, 256, 3))
+    markup = pixel_exact_row([("A <grey>", grey), ("B", rgb)])
+    assert markup.count("<img ") == 2
+    assert "width:512px; height:300px; max-width:none" in markup
+    assert "width:256px; height:200px; max-width:none" in markup
+    assert "flex-wrap:wrap" in markup
+    assert "A &lt;grey&gt;" in markup and "<grey>" not in markup
+
+
 def test_acting_period_labels():
     from ipstudio.app.views.frequency_domain import _acting_period
     from ipstudio.frequency.frequency_filters import FilterSpec
