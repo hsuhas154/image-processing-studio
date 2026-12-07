@@ -27,7 +27,7 @@ from ipstudio.core.types import Raster
 from ipstudio.frequency.fft_engine import averaged_power_spectrum, windowed_amplitude
 from ipstudio.frequency.frequency_filters import FilterSpec, smooth_part_reach
 from ipstudio.frequency.highboost import EmphasisFilter, LaplacianSharpening
-from ipstudio.frequency.notch import NotchFilter, detect_periodic_peaks
+from ipstudio.frequency.notch import NotchFilter, detect_periodic_peaks, detection_amplitude
 from ipstudio.frequency.presets import (
     FFTSettings,
     FrequencyOperation,
@@ -480,7 +480,9 @@ def _show_input_only(image: np.ndarray, representation: str, settings: FFTSettin
     judge the verdict, or to decide to lower the threshold.
     """
     original = fit_for_display(image, settings.display_max_side)
-    amplitude, how = _analysis_amplitude(image, representation)
+    amplitude, how = detection_amplitude(
+        image, tile=WELCH_TILE, band=_analysis_band_fn(image, representation)
+    )
     cols = st.columns(3)
     cols[0].image(
         linear_stretch(original, *percentile_limits(original)), caption="Original", width="stretch"
