@@ -96,3 +96,23 @@ def test_validation():
     with pytest.raises(ValueError, match="radius"):
         NotchFilter(((0.1, 0.0),), radius=0.0)
     assert PeriodicPeak(0.0, 0.25, 9.0).period_pixels == 4.0
+
+
+def test_averaged_spectrum_and_large_image_detection(rng):
+    from ipstudio.frequency.fft_engine import averaged_power_spectrum
+    from ipstudio.io.samples import synthetic_scene
+
+    scene = synthetic_scene(2200, seed=4)
+    y, x = np.mgrid[:2200, :2200]
+    striped = (
+        scene + 8 * np.cos(2 * np.pi * 0.25 * x) + 6 * np.cos(2 * np.pi * (0.1 * y + 0.15 * x))
+    )
+    assert averaged_power_spectrum(striped, 512).shape == (512, 512)
+    assert detect_periodic_peaks(scene) == []  # straight roads give ridges, not peaks
+    found = {(round(p.fu, 2), round(p.fv, 2)) for p in detect_periodic_peaks(striped)}
+    assert found == {(0.0, 0.25), (0.1, 0.15)}
+    rgb = np.stack([striped, striped, striped], axis=2)
+    peaks = detect_periodic_peaks(rgb, band=lambda tile: tile[:, :, 1])
+    assert {(round(p.fu, 2), round(p.fv, 2)) for p in peaks} == found
+    with pytest.raises(ValueError, match="band function"):
+        detect_periodic_peaks(rgb)

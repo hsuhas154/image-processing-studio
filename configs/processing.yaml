@@ -1,0 +1,9 @@
+# Memory policy shared by every way of running an operation (app pages, command-line scripts,
+# notebooks). The planner processes an image whole when it fits the budget and otherwise in
+# blocks sized to fit; both give the same result for local operations.
+
+memory_budget_gb: 10.0     # upper limit on peak memory for one operation
+ram_fraction: 0.7          # never plan for more than this share of the machine's total RAM
+baseline_gb: 1.0           # reserved for the interpreter, libraries, GDAL cache and the app
+max_workers: 8             # worker threads for blocked execution
+block_sizes: [2048, 1024, 512, 256]  # candidate core block sizes, largest first

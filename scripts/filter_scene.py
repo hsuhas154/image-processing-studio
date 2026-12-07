@@ -3,7 +3,10 @@ r"""Apply a frequency-domain preset to a full raster with the block engine.
 Input is either a single raster file (GeoTIFF or JP2, any band count) or a delivered product
 folder, from which the PAN, MS or high-resolution component is taken. The output is a
 float32 GeoTIFF with the input's georeferencing, plus a JSON record of the preset, its reach,
-timings and code revision.
+timings, execution plan and code revision.
+
+Execution follows the shared memory policy (``configs/processing.yaml``): the input is
+processed whole when it fits the budget and in blocks otherwise, exactly as in the app.
 
 Examples::
 
@@ -11,19 +14,19 @@ Examples::
         --component pan --preset highboost_gaussian
 
     python scripts/filter_scene.py --input data/processed/spot6_7/tile_ms.tif \\
-        --preset gaussian_lowpass --workers 4
+        --preset gaussian_lowpass
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
-from ipstudio.core.blocks import DEFAULT_BLOCK_SIZE, default_workers
 from ipstudio.core.logging_setup import configure_logging, get_logger, log_event
 from ipstudio.core.paths import CONFIG_DIR, PROCESSED_DIR
+from ipstudio.core.planning import load_memory_policy, plan_execution
 from ipstudio.core.provenance import provenance
 from ipstudio.frequency.presets import load_fft_settings, load_presets, to_block_operation
 from ipstudio.io.block_io import RasterSource, process_raster
@@ -52,8 +55,18 @@ def parse_args() -> argparse.Namespace:
         help="Colour handling for 3-band inputs (default from fft.yaml).",
     )
     parser.add_argument("--out", type=Path, default=None, help="Output GeoTIFF path.")
-    parser.add_argument("--workers", type=int, default=default_workers())
-    parser.add_argument("--block-size", type=int, default=DEFAULT_BLOCK_SIZE)
+    parser.add_argument(
+        "--memory-gb",
+        type=float,
+        default=None,
+        help="Override the memory budget of configs/processing.yaml.",
+    )
+    parser.add_argument(
+        "--strategy",
+        choices=["auto", "whole", "blocked"],
+        default="auto",
+        help="auto (default): the shared planner decides, as in the app.",
+    )
     return parser.parse_args()
 
 
@@ -104,6 +117,17 @@ def main() -> None:
             operation, representation=representation, tolerance=settings.tolerance, name=args.preset
         )
         out = args.out or PROCESSED_DIR / "filtered" / f"{stem}_{args.preset}.tif"
+        policy = load_memory_policy()
+        if args.memory_gb is not None:
+            policy = replace(policy, memory_budget_gb=args.memory_gb)
+        plan = plan_execution(
+            source.shape,
+            source.n_bands,
+            block_op,
+            policy,
+            read_bytes_per_pixel=8.0 * source.n_bands,
+            force=None if args.strategy == "auto" else args.strategy,
+        )
         log_event(
             logger,
             "start",
@@ -111,21 +135,15 @@ def main() -> None:
             reach=block_op.halo,
             shape=source.shape,
             bands=source.n_bands,
-            workers=args.workers,
+            plan=plan.summary,
         )
 
         def progress(done: int, total: int) -> None:
             if done == total or done % max(1, total // 10) == 0:
                 log_event(logger, "progress", blocks=f"{done}/{total}")
 
-        report = process_raster(
-            source,
-            block_op,
-            out,
-            dtype="float32",
-            block_size=args.block_size,
-            workers=args.workers,
-            progress=progress,
+        report, plan = process_raster(
+            source, block_op, out, plan=plan, dtype="float32", progress=progress
         )
 
     record = provenance(
@@ -137,6 +155,7 @@ def main() -> None:
         source=[str(p) for p in source.paths],
         output=str(out),
         shape=list(source.shape),
+        plan=plan.as_dict(),
         blocks=report.blocks,
         seconds=round(report.seconds, 2),
         megapixels_per_second=round(report.megapixels_per_second, 1),

@@ -29,9 +29,10 @@ from ipstudio.core.blocks import (
     BlockOperation,
     BlockReport,
     block_grid,
-    process_blocks,
     run_blocks,
 )
+from ipstudio.core.execution import execute
+from ipstudio.core.planning import ExecutionPlan, MemoryPolicy, load_memory_policy, plan_execution
 from ipstudio.io.raster_io import describe_raster
 
 __all__ = ["GeoTiffSink", "RasterSource", "process_raster", "reduce_raster"]
@@ -221,18 +222,33 @@ def process_raster(
     operation: BlockOperation,
     out_path: str | Path,
     *,
+    plan: ExecutionPlan | None = None,
+    policy: MemoryPolicy | None = None,
     out_bands: int | None = None,
     out_band_names: Sequence[str] | None = None,
     dtype: str = "float32",
-    block_size: int = DEFAULT_BLOCK_SIZE,
-    workers: int = 1,
     progress: Callable[[int, int], None] | None = None,
-) -> BlockReport:
-    """Run a block operation over a raster source and write a georeferenced GeoTIFF.
+) -> tuple[BlockReport, ExecutionPlan]:
+    """Run an operation over a raster source and write a georeferenced GeoTIFF.
 
-    Output pixels whose input bands are all nodata are written as nodata.
+    The run follows ``plan``; without one, the shared planner chooses whole-image or blocked
+    execution within ``policy`` (the project memory policy by default), exactly as the app
+    does. Output pixels whose input bands are all nodata are written as nodata.
+
+    Returns
+    -------
+    report, plan : BlockReport, ExecutionPlan
+        Timing summary and the plan that was executed.
     """
     height, width = source.shape
+    if plan is None:
+        plan = plan_execution(
+            (height, width),
+            source.n_bands,
+            operation,
+            policy or load_memory_policy(),
+            read_bytes_per_pixel=8.0 * source.n_bands,
+        )
     n_out = out_bands or source.n_bands
     names = out_band_names or (source.band_names if n_out == source.n_bands else None)
     with GeoTiffSink(
@@ -246,15 +262,8 @@ def process_raster(
         nodata=source.nodata,
         band_names=names,
     ) as sink:
-        return process_blocks(
-            source,
-            operation,
-            sink,
-            block_size=block_size,
-            workers=workers,
-            nodata=source.nodata,
-            progress=progress,
-        )
+        report = execute(source, operation, sink, plan, nodata=source.nodata, progress=progress)
+    return report, plan
 
 
 def reduce_raster(

@@ -20,7 +20,12 @@ import numpy as np
 
 from ipstudio.core.blocks import BlockOperation
 from ipstudio.core.config import ConfigError, from_dict, load_yaml
-from ipstudio.frequency.frequency_filters import FilterFamily, FilterKind, FilterSpec
+from ipstudio.frequency.frequency_filters import (
+    FilterFamily,
+    FilterKind,
+    FilterSpec,
+    frequency_memory_model,
+)
 from ipstudio.frequency.highboost import (
     EmphasisFilter,
     LaplacianSharpening,
@@ -42,8 +47,8 @@ __all__ = [
 class FrequencyOperation(Protocol):
     """Anything with a transfer function and a kernel reach."""
 
-    def transfer(self, shape: tuple[int, int]) -> np.ndarray:
-        """Return the real, unshifted transfer function for an array shape."""
+    def transfer(self, shape: tuple[int, int], *, half: bool = False) -> np.ndarray:
+        """Return the real, unshifted transfer function (``half``: real-FFT grid)."""
         ...
 
     def reach(self, tolerance: float = 1e-3) -> int:
@@ -138,13 +143,20 @@ def to_block_operation(
     representation: Representation = "per_band",
     tolerance: float = 1e-3,
     name: str | None = None,
+    pad: int | None = None,
 ) -> BlockOperation:
-    """Wrap any frequency operation for :mod:`ipstudio.core.blocks` (padding = halo = reach)."""
+    """Wrap any frequency operation for execution (padding = halo = reach by default).
+
+    ``pad=0`` disables padding (whole-image demonstrations of circular wrap-around only; a
+    blocked run then has no halo and seams would show).
+    """
     reach = operation.reach(tolerance)
+    padding = reach if pad is None else int(pad)
     return BlockOperation(
         func=lambda block: enhance(
-            block, operation.transfer, pad=reach, representation=representation
+            block, operation.transfer, pad=padding, representation=representation
         ),
-        halo=reach,
+        halo=padding,
         name=name or type(operation).__name__,
+        memory=frequency_memory_model(padding),
     )

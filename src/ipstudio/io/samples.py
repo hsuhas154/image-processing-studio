@@ -60,5 +60,9 @@ def synthetic_scene(size: int = 512, seed: int = 0) -> np.ndarray:
     ).real
     scene[forest] = 350 + 900 * texture[forest]
     for slope, offset in ((0.35, 0.2), (-1.2, 1.1)):  # two straight roads
-        scene[np.abs(y - (slope * x + offset)) < 0.004] = 2600
+        # Smooth (anti-aliased) cross-section, as an optical sensor records a road. A hard
+        # one-pixel line would form a periodic staircase with genuine spectral spikes.
+        distance = np.abs(y - (slope * x + offset)) / np.hypot(1.0, slope) * size
+        weight = np.exp(-((distance / 1.5) ** 2))
+        scene = scene * (1.0 - weight) + 2600.0 * weight
     return scene + rng.normal(scale=12.0, size=(size, size))

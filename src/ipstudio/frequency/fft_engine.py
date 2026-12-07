@@ -28,15 +28,20 @@ spectrum makes the half-pixel centring error of the earlier implementation impos
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import numpy as np
+import scipy.fft
 
 from ipstudio.core.validation import as_float_image, ensure_2d
 
 __all__ = [
+    "averaged_power_spectrum",
     "center",
     "combine_magnitude_phase",
     "dft2_naive",
     "dft_matrix",
+    "fast_shape",
     "fft2",
     "fft2_radix2",
     "fft_radix2",
@@ -185,40 +190,116 @@ def combine_magnitude_phase(magnitude_from: np.ndarray, phase_from: np.ndarray) 
 # --------------------------------------------------------------------------- frequency grids
 
 
-def frequency_grid(shape: tuple[int, int]) -> tuple[np.ndarray, np.ndarray]:
+def frequency_grid(shape: tuple[int, int], *, half: bool = False) -> tuple[np.ndarray, np.ndarray]:
     """Vertical and horizontal frequencies in cycles per pixel on the unshifted FFT grid.
+
+    Parameters
+    ----------
+    shape : tuple of int
+        ``(M, N)`` of the spatial array.
+    half : bool
+        Return the grid of the real-input FFT (``rfft2``): only the ``N // 2 + 1`` non-negative
+        horizontal frequencies. A real image's spectrum is Hermitian, so the other half is
+        redundant; working on half the grid halves memory and time.
 
     Returns
     -------
     fu, fv : np.ndarray
-        Broadcastable arrays of shape ``(M, 1)`` and ``(1, N)`` with values in ``[-0.5, 0.5)``.
+        Broadcastable arrays of shape ``(M, 1)`` and ``(1, N)`` (``(1, N // 2 + 1)`` if
+        ``half``) with values in ``[-0.5, 0.5]``.
     """
     m, n = (int(s) for s in shape)
-    return np.fft.fftfreq(m)[:, None], np.fft.fftfreq(n)[None, :]
+    fv = np.fft.rfftfreq(n) if half else np.fft.fftfreq(n)
+    return np.fft.fftfreq(m)[:, None], fv[None, :]
 
 
-def radial_frequency(shape: tuple[int, int]) -> np.ndarray:
+def fast_shape(shape: tuple[int, int]) -> tuple[int, int]:
+    """Smallest size at least ``shape`` whose FFT is fast (only small prime factors).
+
+    An FFT of a length with a large prime factor is several times slower; a 5647-pixel axis
+    padded by 33 on each side, for example, is better extended to 5760 = 2^7 x 3^2 x 5.
+    """
+    return tuple(int(scipy.fft.next_fast_len(int(s), real=True)) for s in shape)
+
+
+def radial_frequency(shape: tuple[int, int], *, half: bool = False) -> np.ndarray:
     """Distance from DC, ``D(u, v) = sqrt(fu^2 + fv^2)``, in cycles per pixel.
 
     Using cycles per pixel on both axes keeps the distance isotropic for non-square images,
     whereas a distance in frequency-index units (``sqrt(u^2 + v^2)``) stretches circles into
     ellipses whenever ``M != N``. ``D`` is symmetric, ``D(u, v) = D(-u, -v)``, by construction.
     """
-    fu, fv = frequency_grid(shape)
+    fu, fv = frequency_grid(shape, half=half)
     return np.hypot(fu, fv)
 
 
-def pad_reflect(image: np.ndarray, pad: int) -> np.ndarray:
+def pad_reflect(image: np.ndarray, pad: int, extra: tuple[int, int] = (0, 0)) -> np.ndarray:
     """Reflect-pad ``pad`` pixels on each side of the two spatial axes.
 
     Multiplying spectra is *circular* convolution: without padding, a filter's response near
     one edge wraps around and mixes in pixels from the opposite edge. Padding by at least the
     filter's reach turns it into linear convolution over the original pixels; reflection (rather
     than zeros) avoids introducing an artificial dark frame whose edges would ring.
+
+    ``extra`` adds further padding after the last row and column only (used to reach a fast FFT
+    size); the original pixels then start at ``[pad, pad]``.
     """
-    if pad < 0:
-        raise ValueError(f"pad must be >= 0; got {pad}.")
-    if pad == 0:
+    if pad < 0 or min(extra) < 0:
+        raise ValueError(f"pad and extra must be >= 0; got {pad} and {extra}.")
+    if pad == 0 and extra == (0, 0):
         return image
-    widths = [(pad, pad), (pad, pad)] + [(0, 0)] * (image.ndim - 2)
+    widths = [(pad, pad + extra[0]), (pad, pad + extra[1])] + [(0, 0)] * (image.ndim - 2)
     return np.pad(image, widths, mode="symmetric")
+
+
+def averaged_power_spectrum(
+    image: np.ndarray,
+    tile: int = 1024,
+    *,
+    max_tiles: int = 64,
+    band: Callable[[np.ndarray], np.ndarray] | None = None,
+) -> np.ndarray:
+    """Welch estimate of the power spectrum: the mean of Hann-windowed tile spectra.
+
+    A full-resolution spectrum of a large image costs memory proportional to the image and
+    resolves frequencies far more finely than a screen can show. Averaging the power spectra
+    of tiles gives a ``tile x tile`` estimate whose noise falls as more tiles are averaged,
+    which also makes periodic-noise spikes stand out more clearly. Tiles overlap by half and
+    are spread evenly over the image when there are more than ``max_tiles`` candidates.
+
+    Parameters
+    ----------
+    image : np.ndarray
+        ``(H, W)`` or ``(H, W, B)`` array (any numeric dtype, read tile by tile).
+    tile : int
+        Tile side; images smaller than this use one tile of their own (square) size.
+    max_tiles : int
+        Upper bound on the number of tiles averaged.
+    band : callable, optional
+        Maps a tile ``(h, w[, B])`` to the 2-D array to analyse (for example luma). Required
+        for multi-band input.
+
+    Returns
+    -------
+    np.ndarray
+        Unshifted mean power spectrum of shape ``(tile, tile)``.
+    """
+    height, width = image.shape[:2]
+    if image.ndim == 3 and band is None:
+        raise ValueError("Multi-band input needs a band function (for example luma).")
+    size = int(min(tile, height, width))
+    step = max(1, size // 2)
+    rows = list(range(0, height - size + 1, step))
+    cols = list(range(0, width - size + 1, step))
+    positions = [(r, c) for r in rows for c in cols]
+    if len(positions) > max_tiles:
+        picks = np.linspace(0, len(positions) - 1, max_tiles).round().astype(int)
+        positions = [positions[i] for i in picks]
+    window = np.hanning(size)[:, None] * np.hanning(size)[None, :]
+    total = np.zeros((size, size))
+    for r, c in positions:
+        piece = image[r : r + size, c : c + size]
+        values = np.asarray(band(piece) if band is not None else piece, dtype=np.float64)
+        values = (values - values.mean()) * window
+        total += np.abs(np.fft.fft2(values)) ** 2
+    return total / len(positions)

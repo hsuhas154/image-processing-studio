@@ -26,6 +26,7 @@ deviations (median absolute deviation) outside a guard radius around DC.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -33,12 +34,18 @@ import numpy as np
 
 from ipstudio.core.blocks import BlockOperation
 from ipstudio.core.validation import as_float_image, ensure_2d
-from ipstudio.frequency.fft_engine import fft2, frequency_grid, radial_frequency
+from ipstudio.frequency.fft_engine import (
+    averaged_power_spectrum,
+    fft2,
+    frequency_grid,
+    radial_frequency,
+)
 from ipstudio.frequency.frequency_filters import (
     FilterFamily,
     FilterSpec,
     apply_transfer,
     filter_reach,
+    frequency_memory_model,
 )
 
 __all__ = ["NotchFilter", "PeriodicPeak", "detect_periodic_peaks"]
@@ -100,11 +107,11 @@ class NotchFilter:
         """Notch-reject filter at detected peaks."""
         return cls(centers=tuple((p.fu, p.fv) for p in peaks), radius=radius, **kwargs)
 
-    def transfer(self, shape: tuple[int, int]) -> np.ndarray:
-        """Transfer function on the unshifted FFT grid."""
-        fu, fv = frequency_grid(shape)
+    def transfer(self, shape: tuple[int, int], *, half: bool = False) -> np.ndarray:
+        """Transfer function on the unshifted FFT grid (``half``: real-FFT grid)."""
+        fu, fv = frequency_grid(shape, half=half)
         local = FilterSpec("highpass", self.family, self.radius, self.order)
-        h = np.ones(shape)
+        h = np.ones((fu.shape[0], fv.shape[1]))
         for cu, cv in self.centers:
             for su, sv in ((cu, cv), (-cu, -cv)):
                 du = _wrap(fu - su)
@@ -130,6 +137,7 @@ class NotchFilter:
             func=lambda block: apply_transfer(block, self.transfer, pad=reach),
             halo=reach,
             name=f"notch_{self.kind}_{len(self.centers)}",
+            memory=frequency_memory_model(reach),
         )
 
 
@@ -141,6 +149,9 @@ def detect_periodic_peaks(
     max_peaks: int = 10,
     neighbourhood: int = 5,
     min_spread: float = 0.1,
+    tile: int = 1024,
+    min_contrast_db: float = 15.0,
+    band: Callable[[np.ndarray], np.ndarray] | None = None,
 ) -> list[PeriodicPeak]:
     """Find isolated spectral spikes produced by periodic noise.
 
@@ -157,6 +168,17 @@ def detect_periodic_peaks(
         Return at most this many peaks (strongest first).
     neighbourhood : int
         Side of the square window in which a peak must be the maximum.
+    tile : int
+        Images larger than this along either axis are analysed with the averaged spectrum of
+        ``tile x tile`` windows (Welch), which bounds memory and suppresses texture noise;
+        frequencies are then resolved in steps of ``1 / tile`` cycles per pixel.
+    band : callable, optional
+        For multi-band input: maps an ``(h, w, B)`` array to the 2-D array to analyse (for
+        example luma). Applied per tile for large images.
+    min_contrast_db : float
+        Isolation test: a peak must exceed the 90th percentile of its surroundings by this
+        many decibels. Periodic-noise spikes stand 25 dB or more above their surroundings;
+        points on the spectral ridges of straight edges reach about 5 dB.
     min_spread : float
         Floor of the per-ring spread of the log magnitude. For comparison, the log magnitude
         of a random texture fluctuates with a standard deviation of about 0.64 (log of a
@@ -167,10 +189,18 @@ def detect_periodic_peaks(
     list of PeriodicPeak
         One entry per symmetric pair (the member with ``fu > 0``, or ``fu == 0, fv > 0``).
     """
-    image = ensure_2d(as_float_image(image), "image")
-    m, n = image.shape
-    window = np.hanning(m)[:, None] * np.hanning(n)[None, :]
-    log_mag = np.log1p(np.abs(fft2((image - image.mean()) * window)))
+    image = np.asarray(image)
+    if image.ndim == 3 and band is None:
+        raise ValueError("Multi-band input needs a band function (for example luma).")
+    if max(image.shape[:2]) > tile:
+        power = averaged_power_spectrum(image, tile, band=band)
+        log_mag = 0.5 * np.log1p(power)  # log of an amplitude
+        m, n = log_mag.shape
+    else:
+        image = ensure_2d(as_float_image(band(image) if band is not None else image), "image")
+        m, n = image.shape
+        window = np.hanning(m)[:, None] * np.hanning(n)[None, :]
+        log_mag = np.log1p(np.abs(fft2((image - image.mean()) * window)))
 
     # Radial background: per ring of equal distance from DC, the median log magnitude and a
     # robust spread (median absolute deviation). The spread is floored because rings with no
@@ -194,6 +224,11 @@ def detect_periodic_peaks(
     mask = _local_maximum(log_mag, neighbourhood) & (score > threshold) & (d >= guard) & half_plane
 
     rows, cols = np.nonzero(mask)
+    contrast = np.array(
+        [_local_contrast_db(log_mag, r, c) for r, c in zip(rows, cols, strict=True)]
+    )
+    keep = contrast >= min_contrast_db if contrast.size else np.zeros(0, dtype=bool)
+    rows, cols = rows[keep], cols[keep]
     prominence = score[rows, cols]
     order = np.argsort(prominence)[::-1][:max_peaks]
     return [
@@ -202,6 +237,22 @@ def detect_periodic_peaks(
         )
         for i in order
     ]
+
+
+def _local_contrast_db(log_mag: np.ndarray, row: int, col: int, half: int = 7) -> float:
+    """Height of a log-amplitude value above the 90th percentile of its surroundings, in dB.
+
+    The surroundings are the ``15 x 15`` neighbourhood without the central ``5 x 5`` (the main
+    lobe of a windowed spike). Using a high percentile rather than the median rejects points
+    on ridges (the spectral lines of straight edges such as roads): a ridge point has bright
+    ridge pixels on both sides, an isolated spike only background.
+    """
+    m, n = log_mag.shape
+    window = log_mag[
+        np.ix_(np.arange(row - half, row + half + 1) % m, np.arange(col - half, col + half + 1) % n)
+    ].copy()
+    window[half - 2 : half + 3, half - 2 : half + 3] = np.nan
+    return float(20.0 / np.log(10.0) * (log_mag[row, col] - np.nanpercentile(window, 90)))
 
 
 def _wrap(delta: np.ndarray) -> np.ndarray:

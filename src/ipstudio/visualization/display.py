@@ -10,18 +10,19 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-import cv2
 import numpy as np
 
 from ipstudio.core.types import Raster
 from ipstudio.core.validation import as_float_image, ensure_in_range
 
 __all__ = [
+    "PreviewAccumulator",
     "composite",
     "fit_for_display",
     "linear_stretch",
     "percentile_limits",
     "percentile_stretch",
+    "preview_factor",
     "to_uint8",
 ]
 
@@ -92,21 +93,96 @@ def to_uint8(image01: np.ndarray) -> np.ndarray:
     return np.rint(np.clip(image01, 0.0, 1.0) * 255.0).astype(np.uint8)
 
 
+def preview_factor(height: int, width: int, max_side: int) -> int:
+    """Block size ``k`` of display previews: ``ceil(longer side / max_side)``, at least 1."""
+    return max(1, int(np.ceil(max(height, width) / max_side)))
+
+
+class PreviewAccumulator:
+    """Build the display preview of an output while it is written window by window.
+
+    Implements the block-sink interface (``write(window, data)``). Every window adds its pixel
+    sums into ``k x k`` preview cells; once all windows have been written, :attr:`preview`
+    equals :func:`fit_for_display` of the full output, without the full output ever being held
+    in memory or read back from disk.
+    """
+
+    def __init__(self, height: int, width: int, max_side: int = 2048) -> None:
+        self.factor = preview_factor(height, width, max_side)
+        self.out_shape = (height // self.factor, width // self.factor)
+        if self.factor == 1:
+            self.out_shape = (height, width)
+        self._sum: np.ndarray | None = None
+
+    def write(self, window: tuple[int, int, int, int], data: np.ndarray) -> None:
+        """Add one written window."""
+        row, col, h, w = window
+        k = self.factor
+        out_h, out_w = self.out_shape
+        values = data if data.ndim == 3 else data[:, :, None]
+        if self._sum is None:
+            self._sum = np.zeros((out_h, out_w, values.shape[2]))
+        rows = np.arange(row, row + h) // k
+        cols = np.arange(col, col + w) // k
+        # Rows and columns beyond the last whole preview cell are dropped. They always form a
+        # suffix, so slicing (a view) suffices; boolean masks would copy the whole window.
+        n_rows = int(np.count_nonzero(rows < out_h))
+        n_cols = int(np.count_nonzero(cols < out_w))
+        if n_rows == 0 or n_cols == 0:
+            return
+        values = values[:n_rows, :n_cols]
+        rows, cols = rows[:n_rows], cols[:n_cols]
+        row_starts = np.flatnonzero(np.r_[True, rows[1:] != rows[:-1]])
+        col_starts = np.flatnonzero(np.r_[True, cols[1:] != cols[:-1]])
+        # No float copy of the window: reduceat accumulates in float64 directly.
+        sums = np.add.reduceat(
+            np.add.reduceat(values, row_starts, axis=0, dtype=np.float64), col_starts, axis=1
+        )
+        self._sum[np.ix_(rows[row_starts], cols[col_starts])] += sums
+
+    @property
+    def preview(self) -> np.ndarray:
+        """The finished preview (``float64``), 2-D for single-band outputs."""
+        if self._sum is None:
+            raise RuntimeError("Nothing has been written yet.")
+        mean = self._sum / (self.factor * self.factor)
+        return mean[:, :, 0] if mean.shape[2] == 1 else mean
+
+
 def fit_for_display(image: np.ndarray, max_side: int = 2048) -> np.ndarray:
-    """Shrink an image by area averaging so its longer side is at most ``max_side`` pixels.
+    """Shrink an image by block averaging so its longer side is at most ``max_side`` pixels.
 
     For *display only*: a browser cannot usefully show more pixels than the screen has, and
     sending a full-resolution 100-megapixel array would stall the app. Processing always runs
-    on the full-resolution data.
+    on the full-resolution data. Each output pixel is the mean of a ``k x k`` block
+    (``k = ceil(longer side / max_side)``), computed band by band in the input's dtype, so no
+    full-size float copy is made and any image width is supported.
+
+    Returns
+    -------
+    np.ndarray
+        ``float64`` preview (the input itself, as float64, if it is already small enough).
     """
     height, width = image.shape[:2]
-    factor = max(height, width) / max_side
+    factor = preview_factor(height, width, max_side)
     if factor <= 1:
-        return image
-    size = (max(1, round(width / factor)), max(1, round(height / factor)))
-    return cv2.resize(
-        np.ascontiguousarray(image, dtype=np.float32), size, interpolation=cv2.INTER_AREA
-    ).astype(np.float64)
+        return np.asarray(image, dtype=np.float64)
+    out_h, out_w = height // factor, width // factor
+    if image.ndim == 2:
+        return _block_mean(image, factor, out_h, out_w)
+    return np.stack(
+        [_block_mean(image[:, :, b], factor, out_h, out_w) for b in range(image.shape[2])],
+        axis=2,
+    )
+
+
+def _block_mean(band: np.ndarray, factor: int, out_h: int, out_w: int) -> np.ndarray:
+    """Mean of non-overlapping ``factor x factor`` blocks, accumulated one block row at a time."""
+    out = np.empty((out_h, out_w))
+    for row in range(out_h):
+        strip = band[row * factor : (row + 1) * factor, : out_w * factor]
+        out[row] = strip.reshape(factor, out_w, factor).mean(axis=(0, 2))
+    return out
 
 
 def percentile_limits(

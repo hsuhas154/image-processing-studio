@@ -46,3 +46,37 @@ def test_shared_limits_reveal_brightness_change():
     lo, hi = percentile_limits(original, 0, 100)
     assert linear_stretch(darker, lo, hi).max() == pytest.approx(0.5)
     assert percentile_stretch(darker, 0, 100).max() == 1.0  # independent stretch hides it
+
+
+def test_block_mean_preview_and_streaming_accumulator(rng):
+    from ipstudio.core.blocks import ArraySource, BlockOperation, TeeSink, process_blocks
+    from ipstudio.visualization.display import PreviewAccumulator, fit_for_display
+
+    image = rng.normal(size=(1003, 1501, 2))
+    expected = fit_for_display(image, 250)  # factor 7 does not divide the size
+    assert expected.shape == (143, 214, 2)
+    np.testing.assert_allclose(expected[1, 2], image[7:14, 14:21].mean(axis=(0, 1)))
+    accumulator = PreviewAccumulator(1003, 1501, 250)
+    process_blocks(
+        ArraySource(image),
+        BlockOperation(lambda a: a, halo=0),
+        TeeSink(accumulator),
+        block_size=300,
+        workers=2,
+    )
+    np.testing.assert_allclose(accumulator.preview, expected, atol=1e-12)
+
+
+def test_preview_of_whole_write_makes_no_full_copy(rng):
+    import tracemalloc
+
+    from ipstudio.visualization.display import PreviewAccumulator
+
+    data = rng.normal(size=(1200, 1100, 3))
+    accumulator = PreviewAccumulator(1200, 1100, 200)
+    tracemalloc.start()
+    tracemalloc.reset_peak()
+    accumulator.write((0, 0, 1200, 1100), data)
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert peak < 0.35 * data.nbytes

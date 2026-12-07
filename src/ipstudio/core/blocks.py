@@ -34,11 +34,15 @@ from ipstudio.core.validation import ensure_image, ensure_positive_int
 
 __all__ = [
     "DEFAULT_BLOCK_SIZE",
+    "ArraySink",
+    "ArraySource",
     "Block",
     "BlockOperation",
     "BlockReport",
     "BlockSink",
     "BlockSource",
+    "MemoryModel",
+    "TeeSink",
     "block_grid",
     "default_workers",
     "process_array",
@@ -145,6 +149,36 @@ def block_grid(
 
 
 @dataclass(frozen=True)
+class MemoryModel:
+    r"""Peak working memory of an operation, in bytes, as a function of its input size.
+
+    .. math::
+
+        \text{peak} = m \left[ b_{band} B\, HW + b_{work} (H + 2p)(W + 2p) + b_{extra} HW \right]
+
+    ``b_band`` covers per-band arrays held for the whole call (typically the float64 output),
+    ``b_work`` the single-band working set on the padded grid (for FFT filters: padded copy,
+    half spectrum, inverse transform), ``b_extra`` other full-size buffers, ``p`` the internal
+    padding and ``m`` a safety margin. Coefficients come from measurements (``tracemalloc``)
+    and tests check that the estimate never falls below the measured peak.
+    """
+
+    per_band: float = 8.0
+    work: float = 32.0
+    extra: float = 0.0
+    pad: int = 0
+    margin: float = 1.25
+
+    def peak_bytes(self, height: int, width: int, bands: int) -> float:
+        """Estimated peak bytes for an input of ``height x width x bands``."""
+        pixels = height * width
+        padded = (height + 2 * self.pad) * (width + 2 * self.pad)
+        return self.margin * (
+            self.per_band * bands * pixels + self.work * padded + self.extra * pixels
+        )
+
+
+@dataclass(frozen=True)
 class BlockOperation:
     """A local image operation that can be run block by block.
 
@@ -159,11 +193,14 @@ class BlockOperation:
         ``halo`` pixels away. Use 0 for per-pixel operations.
     name : str
         Label for logs and reports.
+    memory : MemoryModel
+        Peak-memory model used to plan whole-image versus blocked execution.
     """
 
     func: Callable[[np.ndarray], np.ndarray]
     halo: int
     name: str = "operation"
+    memory: MemoryModel = field(default_factory=MemoryModel)
 
     def __post_init__(self) -> None:
         if int(self.halo) != self.halo or self.halo < 0:
@@ -202,7 +239,7 @@ class BlockReport:
     workers: int
     seconds: float
     pixels: int
-    extra: dict[str, float] = field(default_factory=dict)
+    extra: dict[str, object] = field(default_factory=dict)
 
     @property
     def megapixels_per_second(self) -> float:
@@ -339,8 +376,8 @@ def process_array(
 ) -> np.ndarray:
     """Blocked processing of an in-memory array (same machinery as for raster files)."""
     ensure_image(image)
-    source = _ArraySource(np.asarray(image, dtype=np.float64))
-    sink = _ArraySink(*source.shape)
+    source = ArraySource(np.asarray(image))
+    sink = ArraySink(*source.shape)
     process_blocks(source, operation, sink, block_size=block_size, workers=workers, nodata=nodata)
     return sink.result
 
@@ -364,20 +401,26 @@ def _nodata_mask(data: np.ndarray, nodata: float) -> np.ndarray:
     return data == nodata if data.ndim == 2 else np.all(data == nodata, axis=2)
 
 
-class _ArraySource:
+class ArraySource:
+    """Serve windows of an in-memory array (views; no copy)."""
+
     def __init__(self, array: np.ndarray) -> None:
         self._array = array
+        self.n_bands = 1 if array.ndim == 2 else int(array.shape[2])
+        self.nodata = None
 
     @property
     def shape(self) -> tuple[int, int]:
+        """``(height, width)``."""
         return self._array.shape[:2]
 
     def read(self, window: Window) -> np.ndarray:
+        """Return a view of ``window`` (no copy, native dtype)."""
         row, col, h, w = window
         return self._array[row : row + h, col : col + w]
 
 
-class _ArraySink:
+class ArraySink:
     """Collects cores into one array, allocated on the first write (band count from the data)."""
 
     def __init__(self, height: int, width: int) -> None:
@@ -385,7 +428,27 @@ class _ArraySink:
         self.result: np.ndarray | None = None
 
     def write(self, window: Window, data: np.ndarray) -> None:
+        """Store ``data`` at ``window``, allocating the result on the first call.
+
+        A single write covering the whole image (whole-image execution) is kept as is, without
+        a copy: the operation's output becomes the result.
+        """
+        if self.result is None and window == (0, 0, *self._shape):
+            self.result = np.asarray(data, dtype=np.float64)
+            return
         if self.result is None:
             self.result = np.empty(self._shape + data.shape[2:], dtype=np.float64)
         row, col, h, w = window
         self.result[row : row + h, col : col + w] = data
+
+
+class TeeSink:
+    """Forward every written window to several sinks (for example a file and a preview)."""
+
+    def __init__(self, *sinks: BlockSink) -> None:
+        self.sinks = sinks
+
+    def write(self, window: Window, data: np.ndarray) -> None:
+        """Write ``data`` to every sink."""
+        for sink in self.sinks:
+            sink.write(window, data)

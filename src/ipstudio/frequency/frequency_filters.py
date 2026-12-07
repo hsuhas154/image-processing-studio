@@ -46,9 +46,16 @@ from typing import Literal
 
 import numpy as np
 
-from ipstudio.core.blocks import BlockOperation
-from ipstudio.core.validation import as_float_image
-from ipstudio.frequency.fft_engine import center, fft2, ifft2, pad_reflect, radial_frequency
+from ipstudio.core.blocks import BlockOperation, MemoryModel
+from ipstudio.core.validation import as_float_image, ensure_image
+from ipstudio.frequency.fft_engine import (
+    center,
+    fast_shape,
+    fft2,
+    ifft2,
+    pad_reflect,
+    radial_frequency,
+)
 
 __all__ = [
     "MAX_RADIAL_FREQUENCY",
@@ -60,6 +67,7 @@ __all__ = [
     "filter_operation",
     "filter_reach",
     "filter_with_intermediates",
+    "frequency_memory_model",
     "impulse_response",
 ]
 
@@ -132,9 +140,9 @@ class FilterSpec:
         flip = self.kind in ("highpass", "bandpass")
         return 1.0 - base if flip else base
 
-    def transfer(self, shape: tuple[int, int]) -> np.ndarray:
-        """Transfer function on the unshifted FFT grid of an ``M x N`` image."""
-        return self.response(radial_frequency(shape))
+    def transfer(self, shape: tuple[int, int], *, half: bool = False) -> np.ndarray:
+        """Transfer function on the unshifted FFT grid (``half``: real-FFT half grid)."""
+        return self.response(radial_frequency(shape, half=half))
 
     def reach(self, tolerance: float = 1e-3) -> int:
         """Return the padding and halo width (kernel reach of the smooth part)."""
@@ -188,30 +196,61 @@ class FilterResult:
 def apply_transfer(image: np.ndarray, transfer: Transfer, pad: int = 0) -> np.ndarray:
     """Filter every band of an image with a transfer-function builder.
 
+    Implementation notes (all exact, they only save memory and time):
+
+    * the real-input FFT (``rfft2``) is used: a real image's spectrum is Hermitian, so only
+      ``N // 2 + 1`` columns are computed, stored and multiplied;
+    * the transfer function is built once, on that half grid, and multiplied in place;
+    * bands are filtered one at a time, so a multispectral image never holds more than one
+      complex spectrum;
+    * with padding, the padded size is extended to a fast FFT length (small prime factors only).
+      Without padding the transform stays exactly circular.
+
     Parameters
     ----------
     image : np.ndarray
-        ``(H, W)`` or ``(H, W, B)`` array in any units.
+        ``(H, W)`` or ``(H, W, B)`` array in any units and numeric dtype.
     transfer : callable
-        ``transfer(shape)`` returns the real, unshifted transfer function for that shape
-        (for example ``FilterSpec(...).transfer``).
+        ``transfer(shape)`` returning the real, unshifted transfer function for that shape (for
+        example ``FilterSpec(...).transfer``). Builders that accept ``half=True`` are asked for
+        the real-FFT half grid directly; others are evaluated in full and sliced.
     pad : int
         Reflect padding on each side, normally the filter's reach (:func:`filter_reach`).
 
     Returns
     -------
     np.ndarray
-        Filtered image, same shape and units as the input.
+        Filtered image as ``float64``, same shape and units as the input.
     """
-    image = as_float_image(image)
-    padded = pad_reflect(image, pad)
-    h = transfer(padded.shape[:2])
-    if padded.ndim == 2:
-        out = ifft2(fft2(padded) * h)
-    else:
-        spectra = np.fft.fft2(padded, axes=(0, 1))
-        out = np.fft.ifft2(spectra * h[:, :, None], axes=(0, 1)).real
-    return out[pad : pad + image.shape[0], pad : pad + image.shape[1]] if pad else out
+    image = ensure_image(np.asarray(image), "image")
+    height, width = image.shape[:2]
+    padded_shape = (height + 2 * pad, width + 2 * pad)
+    fft_shape = fast_shape(padded_shape) if pad else padded_shape
+    extra = (fft_shape[0] - padded_shape[0], fft_shape[1] - padded_shape[1])
+    h = _half_transfer(transfer, fft_shape)
+
+    def filter_band(band: np.ndarray) -> np.ndarray:
+        padded = pad_reflect(band.astype(np.float64, copy=False), pad, extra)
+        spectrum = np.fft.rfft2(padded)
+        del padded
+        spectrum *= h
+        result = np.fft.irfft2(spectrum, s=fft_shape)
+        return result[pad : pad + height, pad : pad + width]
+
+    if image.ndim == 2:
+        return np.ascontiguousarray(filter_band(image))
+    out = np.empty(image.shape, dtype=np.float64)
+    for band in range(image.shape[2]):
+        out[:, :, band] = filter_band(image[:, :, band])
+    return out
+
+
+def _half_transfer(transfer: Transfer, shape: tuple[int, int]) -> np.ndarray:
+    """Transfer function on the real-FFT half grid ``(M, N // 2 + 1)``."""
+    try:
+        return transfer(shape, half=True)
+    except TypeError:  # builder without a ``half`` option: evaluate in full and slice
+        return transfer(shape)[:, : shape[1] // 2 + 1]
 
 
 def filter_with_intermediates(image: np.ndarray, transfer: Transfer, pad: int = 0) -> FilterResult:
@@ -285,6 +324,18 @@ def filter_reach(
     return min(max_reach, int(within[0])), bool(within[0] <= max_reach)
 
 
+def frequency_memory_model(pad: int) -> MemoryModel:
+    """Measured peak-memory model of :func:`apply_transfer` with padding ``pad``.
+
+    Per band: the float64 output (8 bytes per pixel) and a float64 copy of the band being
+    filtered (8). Working set on the padded grid: padded band, half spectrum and inverse
+    transform (about 24 bytes per padded pixel). Measured with ``tracemalloc`` on 1, 3 and 6
+    band images for every filter type; the 25% margin keeps the estimate above every
+    measurement (``tests/frequency/test_memory_model.py``).
+    """
+    return MemoryModel(per_band=8.0, work=24.0, extra=8.0, pad=int(pad), margin=1.25)
+
+
 def filter_operation(
     spec: FilterSpec, *, tolerance: float = 1e-3, max_reach: int = 1024
 ) -> BlockOperation:
@@ -294,6 +345,7 @@ def filter_operation(
         func=lambda block: apply_transfer(block, spec.transfer, pad=reach),
         halo=reach,
         name=f"{spec.family}_{spec.kind}",
+        memory=frequency_memory_model(reach),
     )
 
 

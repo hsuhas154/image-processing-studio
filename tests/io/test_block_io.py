@@ -4,6 +4,7 @@ from affine import Affine
 from scipy import ndimage
 
 from ipstudio.core.blocks import BlockOperation
+from ipstudio.core.planning import ExecutionPlan
 from ipstudio.core.statistics import HistogramAccumulator, MomentsAccumulator
 from ipstudio.core.types import Raster
 from ipstudio.io.block_io import RasterSource, process_raster, reduce_raster
@@ -35,13 +36,12 @@ def test_streamed_filter_matches_in_memory_and_keeps_georeferencing(scene, tmp_p
         return ndimage.gaussian_filter(a, (2, 2, 0), mode="reflect", truncate=4.0)
 
     with RasterSource(path, band_names=("red", "nir")) as source:
-        report = process_raster(
+        report, _ = process_raster(
             source,
             BlockOperation(blur, halo=8, name="blur"),
             tmp_path / "out.tif",
             dtype="float64",
-            block_size=64,
-            workers=3,
+            plan=ExecutionPlan("blocked", 0, 0, block_size=64, workers=3),
         )
     out = read_raster(tmp_path / "out.tif")
     expected = blur(data)

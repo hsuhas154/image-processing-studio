@@ -36,8 +36,9 @@ Colour images
 -------------
 Sharpening R, G and B independently amplifies chroma noise and causes colour fringes at
 edges. The default ``representation="luminance"`` filters only the luma ``Y`` of BT.601 YCbCr
-and leaves chroma untouched; ``"per_band"`` filters every band (the only option for
-multispectral data).
+and leaves chroma untouched. Holding ``Cb`` and ``Cr`` fixed, the inverse transform adds the
+same luma change to every channel, so this is computed as ``RGB + (Y' - Y)``.
+``"per_band"`` filters every band (the only option for multispectral data).
 """
 
 from __future__ import annotations
@@ -48,7 +49,7 @@ from typing import Literal
 import numpy as np
 
 from ipstudio.core.blocks import BlockOperation
-from ipstudio.core.validation import as_float_image
+from ipstudio.core.validation import ensure_image
 from ipstudio.frequency.fft_engine import frequency_grid
 from ipstudio.frequency.frequency_filters import (
     FilterFamily,
@@ -56,9 +57,10 @@ from ipstudio.frequency.frequency_filters import (
     Transfer,
     apply_transfer,
     filter_reach,
+    frequency_memory_model,
     smooth_part_reach,
 )
-from ipstudio.io.color import rgb_to_ycbcr, ycbcr_to_rgb
+from ipstudio.io.color import LUMA_WEIGHTS
 
 __all__ = [
     "EmphasisFilter",
@@ -119,9 +121,9 @@ class EmphasisFilter:
         """Gain at zero frequency (``k1``, since the high-pass is 0 at DC)."""
         return self.k1
 
-    def transfer(self, shape: tuple[int, int]) -> np.ndarray:
-        """Transfer function on the unshifted FFT grid."""
-        return self.k1 + self.k2 * self.highpass.transfer(shape)
+    def transfer(self, shape: tuple[int, int], *, half: bool = False) -> np.ndarray:
+        """Transfer function on the unshifted FFT grid (``half``: real-FFT grid)."""
+        return self.k1 + self.k2 * self.highpass.transfer(shape, half=half)
 
     def reach(self, tolerance: float = 1e-3) -> int:
         """Return the padding and halo width: the reach of the high-pass part's kernel."""
@@ -138,6 +140,7 @@ class EmphasisFilter:
             ),
             halo=reach,
             name=f"hfe_{self.family}_k1{self.k1:g}_k2{self.k2:g}",
+            memory=frequency_memory_model(reach),
         )
 
 
@@ -168,15 +171,25 @@ def enhance(
         Filtered image in the input's units. Values may overshoot the input range (that is
         what sharpening does); clip only when storing to an integer format.
     """
-    image = as_float_image(image)
+    image = ensure_image(np.asarray(image), "image")
     if representation not in ("luminance", "per_band"):
         raise ValueError(
             f"representation must be 'luminance' or 'per_band'; got {representation!r}."
         )
     if image.ndim == 3 and image.shape[2] == 3 and representation == "luminance":
-        ycbcr = rgb_to_ycbcr(image)
-        ycbcr[:, :, 0] = apply_transfer(ycbcr[:, :, 0], transfer, pad=pad)
-        return ycbcr_to_rgb(ycbcr)
+        # With chroma held fixed, converting back from YCbCr adds the same luma change to every
+        # channel (R' = R + dY, G' = G + dY, B' = B + dY), so the full colour round trip is
+        # unnecessary: filter Y, take the difference and add it to R, G and B.
+        luma = np.zeros(image.shape[:2])
+        for channel, weight in enumerate(LUMA_WEIGHTS):
+            luma += weight * image[:, :, channel]
+        delta = apply_transfer(luma, transfer, pad=pad)
+        delta -= luma
+        del luma
+        out = np.empty(image.shape, dtype=np.float64)
+        for channel in range(3):
+            np.add(image[:, :, channel], delta, out=out[:, :, channel])
+        return out
     return apply_transfer(image, transfer, pad=pad)
 
 
@@ -195,25 +208,27 @@ def highboost(
     return enhance(image, hb.transfer, pad=hb.reach(tolerance), representation=representation)
 
 
-def laplacian_transfer(shape: tuple[int, int], *, discrete: bool = True) -> np.ndarray:
+def laplacian_transfer(
+    shape: tuple[int, int], *, discrete: bool = True, half: bool = False
+) -> np.ndarray:
     """Transfer function of the Laplacian operator.
 
     ``discrete=True`` gives the exact response of the 5-point stencil
     ``[[0, 1, 0], [1, -4, 1], [0, 1, 0]]``; ``discrete=False`` the continuous ``-4 pi^2 D^2``.
     """
-    fu, fv = frequency_grid(shape)
+    fu, fv = frequency_grid(shape, half=half)
     if discrete:
         return -(4.0 - 2.0 * np.cos(2 * np.pi * fu) - 2.0 * np.cos(2 * np.pi * fv))
     return -4.0 * np.pi**2 * (fu**2 + fv**2)
 
 
 def laplacian_sharpening_transfer(
-    shape: tuple[int, int], amount: float = 1.0, *, discrete: bool = True
+    shape: tuple[int, int], amount: float = 1.0, *, discrete: bool = True, half: bool = False
 ) -> np.ndarray:
     """``H = 1 - c * H_laplacian``: sharpening ``g = f - c * laplacian(f)``."""
     if amount < 0:
         raise ValueError(f"amount must be >= 0; got {amount}.")
-    return 1.0 - amount * laplacian_transfer(shape, discrete=discrete)
+    return 1.0 - amount * laplacian_transfer(shape, discrete=discrete, half=half)
 
 
 @dataclass(frozen=True)
@@ -232,9 +247,9 @@ class LaplacianSharpening:
         if self.amount < 0:
             raise ValueError(f"amount must be >= 0; got {self.amount}.")
 
-    def transfer(self, shape: tuple[int, int]) -> np.ndarray:
-        """Transfer function on the unshifted FFT grid."""
-        return laplacian_sharpening_transfer(shape, self.amount, discrete=self.discrete)
+    def transfer(self, shape: tuple[int, int], *, half: bool = False) -> np.ndarray:
+        """Transfer function on the unshifted FFT grid (``half``: real-FFT grid)."""
+        return laplacian_sharpening_transfer(shape, self.amount, discrete=self.discrete, half=half)
 
     def reach(self, tolerance: float = 1e-3) -> int:
         """Return the padding and halo width (1 for the discrete stencil)."""

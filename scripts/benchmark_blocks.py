@@ -27,6 +27,7 @@ from scipy import ndimage
 from ipstudio.core.blocks import DEFAULT_BLOCK_SIZE, BlockOperation, default_workers
 from ipstudio.core.logging_setup import configure_logging, get_logger, log_event
 from ipstudio.core.paths import CONFIG_DIR, EXPERIMENTS_DIR, PROCESSED_DIR
+from ipstudio.core.planning import ExecutionPlan
 from ipstudio.core.statistics import HistogramAccumulator, MomentsAccumulator
 from ipstudio.io.block_io import RasterSource, process_raster, reduce_raster
 from ipstudio.io.overview import detect_sensor
@@ -126,13 +127,21 @@ def main() -> None:
         )
         out_path = args.out_dir / f"{args.product_dir.name}_pan_gaussian.tif"
         with PeakMemory() as memory:
-            report = process_raster(
+            report, _ = process_raster(
                 source,
                 operation,
                 out_path,
+                # The benchmark measures one fixed configuration on purpose, so it bypasses
+                # the planner with an explicit blocked plan.
+                plan=ExecutionPlan(
+                    "blocked",
+                    0,
+                    0,
+                    block_size=args.block_size,
+                    workers=args.workers,
+                    reason="benchmark",
+                ),
                 dtype="uint16",
-                block_size=args.block_size,
-                workers=args.workers,
                 progress=progress_logger("gaussian"),
             )
         record["gaussian"] = {
