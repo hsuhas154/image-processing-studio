@@ -104,7 +104,8 @@ def render() -> None:
     image = selection.raster.data
 
     operation, representation = _sidebar_controls(image, settings)
-    if operation is None:
+    if operation is None:  # notch filtering found nothing to remove
+        _show_input_only(image, representation, settings)
         return
     reach = operation.reach(settings.tolerance)
     pad_by_reach = st.sidebar.checkbox(
@@ -198,7 +199,10 @@ def _sidebar_controls(
         )
         st.session_state["notch_peaks"] = peaks
         if not peaks:
-            st.success("No periodic-noise peaks detected at this threshold; nothing to remove.")
+            st.success(
+                f"No periodic-noise peaks detected at threshold {threshold:g}; nothing to "
+                "remove. Below are the image and the spectrum the detector examined."
+            )
             return None, representation
         return NotchFilter.from_peaks(peaks, radius=radius), representation
 
@@ -439,17 +443,49 @@ def _spectra(image: np.ndarray, operation: FrequencyOperation, representation: s
     comparable spectra: exactly, from one FFT of the whole analysis band, for images up to
     ``EXACT_SPECTRUM_PIXELS``; otherwise averaged over ``WELCH_TILE`` tiles.
     """
+    amplitude, how = _analysis_amplitude(image, representation)
+    filtered = amplitude * np.abs(operation.transfer(amplitude.shape))
+    return spectrum_panel(amplitude), spectrum_panel(filtered), how
+
+
+def _analysis_amplitude(image: np.ndarray, representation: str) -> tuple[np.ndarray, str]:
+    """Amplitude spectrum of the analysis band (unshifted) and how it was computed."""
     band_fn = _analysis_band_fn(image, representation)
     if image.shape[0] * image.shape[1] <= EXACT_SPECTRUM_PIXELS:
         analysis = band_fn(image) if band_fn else image
-        amplitude = windowed_amplitude(analysis)
-        how = "exact, from one FFT of the whole image (Hann-windowed)"
-    else:
-        power, tiles = averaged_power_spectrum(image, WELCH_TILE, band=band_fn, return_count=True)
-        amplitude = np.sqrt(power)
-        how = f"averaged over {tiles} tiles of {WELCH_TILE} px (Hann-windowed, Welch)"
-    filtered = amplitude * np.abs(operation.transfer(amplitude.shape))
-    return spectrum_panel(amplitude), spectrum_panel(filtered), how
+        return windowed_amplitude(
+            analysis
+        ), "exact, from one FFT of the whole image (Hann-windowed)"
+    power, tiles = averaged_power_spectrum(image, WELCH_TILE, band=band_fn, return_count=True)
+    return np.sqrt(power), f"averaged over {tiles} tiles of {WELCH_TILE} px (Hann-windowed, Welch)"
+
+
+def _show_input_only(image: np.ndarray, representation: str, settings: FFTSettings) -> None:
+    """Show the original and its spectrum when there is nothing to filter.
+
+    Used when notch detection finds no peaks: the spectrum is exactly what the user needs to
+    judge the verdict, or to decide to lower the threshold.
+    """
+    original = fit_for_display(image, settings.display_max_side)
+    amplitude, how = _analysis_amplitude(image, representation)
+    cols = st.columns(3)
+    cols[0].image(
+        linear_stretch(original, *percentile_limits(original)), caption="Original", width="stretch"
+    )
+    figure = spectrum_panel_figure(spectrum_panel(amplitude), "Log magnitude spectrum")
+    cols[1].pyplot(figure, width="stretch")
+    plt.close(figure)
+    cols[2].markdown(
+        "**Reading the spectrum**\n\n"
+        "Periodic noise (detector striping, interference) appears as bright, isolated points "
+        "away from the centre, in pairs mirrored through it.\n\n"
+        "Lines through the centre are not noise: they come from long straight edges in the "
+        "scene, such as roads, bridges and coastlines.\n\n"
+        "To look for weaker peaks, lower the detection threshold in the sidebar."
+    )
+    st.caption(
+        f"Spectrum: {how}. Both axes run from -0.5 to 0.5 cycles per pixel at the same scale."
+    )
 
 
 RESULT_LABELS = ("original's display range", "own display range", "equalized")

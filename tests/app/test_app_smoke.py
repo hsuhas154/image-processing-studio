@@ -130,3 +130,21 @@ def test_result_display_choices_render():
         radios[0].set_value(choice).run()
         assert not app.exception, choice
         radios = [r for r in app.radio if r.label == "Result display"]
+
+
+def test_nothing_to_filter_still_shows_image_and_spectrum():
+    def page():
+        import numpy as np
+
+        from ipstudio.app.views.frequency_domain import _show_input_only
+        from ipstudio.core.paths import CONFIG_DIR
+        from ipstudio.frequency.presets import load_fft_settings
+
+        image = np.random.default_rng(0).normal(size=(300, 500, 3))
+        _show_input_only(image, "luminance", load_fft_settings(CONFIG_DIR / "fft.yaml"))
+
+    app = AppTest.from_function(page, default_timeout=60).run()
+    assert not app.exception
+    assert len(app.columns) >= 3  # original, spectrum and the reading guide
+    assert any("Reading the spectrum" in m.value for m in app.markdown)
+    assert any("Spectrum:" in c.value for c in app.caption)
