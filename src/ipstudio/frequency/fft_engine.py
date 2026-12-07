@@ -34,6 +34,7 @@ from ipstudio.core.validation import as_float_image, ensure_2d
 
 __all__ = [
     "center",
+    "combine_magnitude_phase",
     "dft2_naive",
     "dft_matrix",
     "fft2",
@@ -166,6 +167,19 @@ def log_magnitude(spectrum: np.ndarray) -> np.ndarray:
     high-frequency coefficients; a linear display would show a single bright dot.
     """
     return np.log1p(np.abs(spectrum))
+
+
+def combine_magnitude_phase(magnitude_from: np.ndarray, phase_from: np.ndarray) -> np.ndarray:
+    """Image whose spectrum has the magnitude of one image and the phase of another.
+
+    The classic demonstration that phase carries the structure: the result looks like the
+    image that supplied the *phase*, not the one that supplied the magnitude.
+    """
+    a = fft2(magnitude_from)
+    b = fft2(phase_from)
+    if a.shape != b.shape:
+        raise ValueError(f"Images must have the same shape; got {a.shape} and {b.shape}.")
+    return ifft2(np.abs(a) * np.exp(1j * np.angle(b)))
 
 
 # --------------------------------------------------------------------------- frequency grids

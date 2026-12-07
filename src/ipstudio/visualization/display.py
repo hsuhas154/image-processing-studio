@@ -10,12 +10,13 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+import cv2
 import numpy as np
 
 from ipstudio.core.types import Raster
 from ipstudio.core.validation import as_float_image, ensure_in_range
 
-__all__ = ["composite", "percentile_stretch", "to_uint8"]
+__all__ = ["composite", "fit_for_display", "percentile_stretch", "to_uint8"]
 
 
 def percentile_stretch(
@@ -82,3 +83,20 @@ def composite(raster: Raster, bands: Sequence[str], **stretch_kwargs: float | bo
 def to_uint8(image01: np.ndarray) -> np.ndarray:
     """Convert a [0, 1] float image to ``uint8`` with rounding."""
     return np.rint(np.clip(image01, 0.0, 1.0) * 255.0).astype(np.uint8)
+
+
+def fit_for_display(image: np.ndarray, max_side: int = 2048) -> np.ndarray:
+    """Shrink an image by area averaging so its longer side is at most ``max_side`` pixels.
+
+    For *display only*: a browser cannot usefully show more pixels than the screen has, and
+    sending a full-resolution 100-megapixel array would stall the app. Processing always runs
+    on the full-resolution data.
+    """
+    height, width = image.shape[:2]
+    factor = max(height, width) / max_side
+    if factor <= 1:
+        return image
+    size = (max(1, round(width / factor)), max(1, round(height / factor)))
+    return cv2.resize(
+        np.ascontiguousarray(image, dtype=np.float32), size, interpolation=cv2.INTER_AREA
+    ).astype(np.float64)
