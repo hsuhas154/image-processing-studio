@@ -71,6 +71,8 @@ PANEL_WIDTH_PX = 480
 #: Images up to this many pixels get an exact full-resolution spectrum panel.
 EXACT_SPECTRUM_PIXELS = 4_000_000
 WELCH_TILE = 1024
+# Frequencies step by 0.005: show three decimals (the default of two shows 0.025 as 0.03).
+FREQUENCY_FORMAT = "%.3f"
 
 
 @dataclass(frozen=True)
@@ -164,7 +166,14 @@ def _sidebar_controls(
         amount = sb.slider("Amount c", 0.0, 2.0, 0.5, 0.05)
         return LaplacianSharpening(amount), representation
     if name.startswith("Notch"):
-        radius = sb.slider("Notch radius (cycles/pixel)", 0.005, 0.1, settings.notch_radius, 0.005)
+        radius = sb.slider(
+            "Notch radius (cycles/pixel)",
+            0.005,
+            0.1,
+            settings.notch_radius,
+            0.005,
+            format=FREQUENCY_FORMAT,
+        )
         threshold = sb.slider(
             "Detection threshold (robust sigma)", 3.0, 15.0, settings.notch_threshold, 0.5
         )
@@ -184,8 +193,12 @@ def _sidebar_controls(
     family = sb.selectbox("Family", ["gaussian", "butterworth", "ideal"])
     order = sb.slider("Butterworth order n", 1, 10, 2) if family == "butterworth" else 2
     if name in ("Band-pass", "Band-reject"):
-        cutoff = sb.slider("Band centre C (cycles/pixel)", 0.02, 0.6, 0.2, 0.005)
-        width = sb.slider("Band width W (cycles/pixel)", 0.005, 0.3, 0.05, 0.005)
+        cutoff = sb.slider(
+            "Band centre C (cycles/pixel)", 0.02, 0.6, 0.2, 0.005, format=FREQUENCY_FORMAT
+        )
+        width = sb.slider(
+            "Band width W (cycles/pixel)", 0.005, 0.3, 0.05, 0.005, format=FREQUENCY_FORMAT
+        )
         return FilterSpec(FILTER_KINDS[name], family, cutoff, order, width), representation
     cutoff = sb.slider(
         "Cutoff D0 (cycles/pixel)",
@@ -193,6 +206,7 @@ def _sidebar_controls(
         0.5,
         0.08,
         0.005,
+        format=FREQUENCY_FORMAT,
         help="Spatial period at the cutoff = 1 / D0 pixels. To reproduce a D0 given in "
         "frequency-index units (as in the original app), use D0 / image size: "
         "D0 / height for rows, D0 / width for columns.",
