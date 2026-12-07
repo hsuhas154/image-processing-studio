@@ -116,3 +116,14 @@ def test_averaged_spectrum_and_large_image_detection(rng):
     assert {(round(p.fu, 2), round(p.fv, 2)) for p in peaks} == found
     with pytest.raises(ValueError, match="band function"):
         detect_periodic_peaks(rgb)
+
+
+def test_averaged_spectrum_reports_tile_count(rng):
+    from ipstudio.frequency.fft_engine import averaged_power_spectrum
+
+    image = rng.normal(size=(600, 900))
+    power, tiles = averaged_power_spectrum(image, 256, return_count=True)
+    # Rows start at 0, 128, 256; columns at 0, 128, ..., 640 (half-overlapping tiles).
+    assert power.shape == (256, 256) and tiles == 3 * 6
+    small = averaged_power_spectrum(image, 256, max_tiles=5)
+    assert small.shape == (256, 256)

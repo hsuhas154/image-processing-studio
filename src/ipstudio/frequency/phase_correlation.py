@@ -22,7 +22,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from ipstudio.core.validation import as_float_image, ensure_2d, ensure_same_shape
-from ipstudio.frequency.fft_engine import fft2, frequency_grid, ifft2
+from ipstudio.frequency.fft_engine import fft2, frequency_grid, hann_window, ifft2
 
 __all__ = ["ShiftEstimate", "fourier_shift", "phase_correlation"]
 
@@ -67,7 +67,7 @@ def phase_correlation(
     ensure_same_shape(reference, moving, ("reference", "moving"))
     m, n = reference.shape
     if window:
-        w = np.hanning(m)[:, None] * np.hanning(n)[None, :]
+        w = hann_window((m, n))
         reference = (reference - reference.mean()) * w
         moving = (moving - moving.mean()) * w
 

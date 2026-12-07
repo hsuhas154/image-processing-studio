@@ -46,6 +46,7 @@ __all__ = [
     "fft2_radix2",
     "fft_radix2",
     "frequency_grid",
+    "hann_window",
     "idft2_naive",
     "ifft2",
     "log_magnitude",
@@ -55,6 +56,7 @@ __all__ = [
     "power_spectrum",
     "radial_frequency",
     "uncenter",
+    "windowed_amplitude",
 ]
 
 
@@ -252,13 +254,30 @@ def pad_reflect(image: np.ndarray, pad: int, extra: tuple[int, int] = (0, 0)) ->
     return np.pad(image, widths, mode="symmetric")
 
 
+def hann_window(shape: tuple[int, int]) -> np.ndarray:
+    """Separable 2-D Hann window: tapers an image to zero at its borders.
+
+    The FFT treats an image as periodic, so the jump between opposite borders acts like a
+    strong edge and draws a bright cross through the spectrum. Tapering the borders first
+    removes it, at the cost of slightly blurring spectral peaks.
+    """
+    return np.hanning(int(shape[0]))[:, None] * np.hanning(int(shape[1]))[None, :]
+
+
+def windowed_amplitude(image: np.ndarray) -> np.ndarray:
+    """Amplitude spectrum ``|F|`` of a mean-removed, Hann-windowed single-band image."""
+    values = np.asarray(image, dtype=np.float64)
+    return np.abs(np.fft.fft2((values - values.mean()) * hann_window(values.shape)))
+
+
 def averaged_power_spectrum(
     image: np.ndarray,
     tile: int = 1024,
     *,
     max_tiles: int = 64,
     band: Callable[[np.ndarray], np.ndarray] | None = None,
-) -> np.ndarray:
+    return_count: bool = False,
+) -> np.ndarray | tuple[np.ndarray, int]:
     """Welch estimate of the power spectrum: the mean of Hann-windowed tile spectra.
 
     A full-resolution spectrum of a large image costs memory proportional to the image and
@@ -278,11 +297,13 @@ def averaged_power_spectrum(
     band : callable, optional
         Maps a tile ``(h, w[, B])`` to the 2-D array to analyse (for example luma). Required
         for multi-band input.
+    return_count : bool
+        Also return the number of tiles averaged.
 
     Returns
     -------
-    np.ndarray
-        Unshifted mean power spectrum of shape ``(tile, tile)``.
+    np.ndarray or (np.ndarray, int)
+        Unshifted mean power spectrum of shape ``(tile, tile)`` (and the tile count).
     """
     height, width = image.shape[:2]
     if image.ndim == 3 and band is None:
@@ -295,11 +316,12 @@ def averaged_power_spectrum(
     if len(positions) > max_tiles:
         picks = np.linspace(0, len(positions) - 1, max_tiles).round().astype(int)
         positions = [positions[i] for i in picks]
-    window = np.hanning(size)[:, None] * np.hanning(size)[None, :]
+    window = hann_window((size, size))
     total = np.zeros((size, size))
     for r, c in positions:
         piece = image[r : r + size, c : c + size]
         values = np.asarray(band(piece) if band is not None else piece, dtype=np.float64)
         values = (values - values.mean()) * window
         total += np.abs(np.fft.fft2(values)) ** 2
-    return total / len(positions)
+    mean = total / len(positions)
+    return (mean, len(positions)) if return_count else mean

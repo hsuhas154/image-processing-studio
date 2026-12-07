@@ -36,9 +36,9 @@ from ipstudio.core.blocks import BlockOperation
 from ipstudio.core.validation import as_float_image, ensure_2d
 from ipstudio.frequency.fft_engine import (
     averaged_power_spectrum,
-    fft2,
     frequency_grid,
     radial_frequency,
+    windowed_amplitude,
 )
 from ipstudio.frequency.frequency_filters import (
     FilterFamily,
@@ -199,8 +199,7 @@ def detect_periodic_peaks(
     else:
         image = ensure_2d(as_float_image(band(image) if band is not None else image), "image")
         m, n = image.shape
-        window = np.hanning(m)[:, None] * np.hanning(n)[None, :]
-        log_mag = np.log1p(np.abs(fft2((image - image.mean()) * window)))
+        log_mag = np.log1p(windowed_amplitude(image))
 
     # Radial background: per ring of equal distance from DC, the median log magnitude and a
     # robust spread (median absolute deviation). The spread is floored because rings with no
