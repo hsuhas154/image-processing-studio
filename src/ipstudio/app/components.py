@@ -228,14 +228,15 @@ def detail_view(
     read_result: Callable[[tuple[int, int, int, int]], np.ndarray],
     *,
     key: str,
+    own_result_range: bool = False,
     locator_side: int = 480,
 ) -> None:
     """Compare original and result at full resolution (1:1) in a movable window.
 
     Shrunk previews hide every detail finer than a few screen pixels, which is exactly what
     sharpening and restoration change. This view shows a crop at its native resolution: the
-    original, the result on the same display scale, and the change between them, with a
-    locator showing where the crop sits in the whole image.
+    original, the result, the change between them and a locator showing where the crop sits
+    in the whole image.
 
     Parameters
     ----------
@@ -245,6 +246,10 @@ def detail_view(
         Returns the full-resolution output for a ``(row, col, height, width)`` window.
     key : str
         Unique widget-key prefix for this view.
+    own_result_range : bool
+        Stretch the result by its own percentiles instead of the original's. The shared range
+        is the honest comparison (brightness changes stay visible); the own range keeps
+        detail readable when the result is much darker or brighter than the original.
     locator_side : int
         Longest side of the locator preview.
     """
@@ -268,18 +273,11 @@ def detail_view(
 
     crop = np.asarray(original[row : row + size, col : col + size], dtype=np.float64)
     result = np.asarray(read_result(window), dtype=np.float64)
-    lo, hi = percentile_limits(crop)  # local contrast of the crop, shared by both
+    lo, hi = percentile_limits(crop)  # local contrast of the crop
+    result_lo, result_hi = percentile_limits(result) if own_result_range else (lo, hi)
+    result_caption = "own display range" if own_result_range else "original's display range"
     change = result - crop
     scale = float(np.percentile(np.abs(change), 99)) or 1.0
-    st.html(
-        pixel_exact_row(
-            [
-                ("Original, 1:1", linear_stretch(crop, lo, hi)),
-                ("Result, 1:1 (same display scale)", linear_stretch(result, lo, hi)),
-                ("Change, 1:1 (mid-grey = 0)", np.clip(0.5 + 0.5 * change / scale, 0.0, 1.0)),
-            ]
-        )
-    )
 
     locator = fit_for_display(original, locator_side)
     factor = max(1, int(np.ceil(max(height, width) / locator_side)))
@@ -287,4 +285,16 @@ def detail_view(
     boxed = outline_box(
         locator01, row // factor, col // factor, (row + size) // factor, (col + size) // factor
     )
-    st.image(boxed, caption="Where the crop is", width=min(locator_side, boxed.shape[1]))
+    st.html(
+        pixel_exact_row(
+            [
+                ("Original, 1:1", linear_stretch(crop, lo, hi)),
+                (
+                    f"Result, 1:1 ({result_caption})",
+                    linear_stretch(result, result_lo, result_hi),
+                ),
+                ("Change, 1:1 (mid-grey = 0)", np.clip(0.5 + 0.5 * change / scale, 0.0, 1.0)),
+                ("Where the crop is", boxed),
+            ]
+        )
+    )

@@ -121,6 +121,10 @@ class EmphasisFilter:
         """Gain at zero frequency (``k1``, since the high-pass is 0 at DC)."""
         return self.k1
 
+    def response(self, d: np.ndarray) -> np.ndarray:
+        """Evaluate ``H`` at distances ``d`` (cycles per pixel) from DC."""
+        return self.k1 + self.k2 * self.highpass.response(d)
+
     def transfer(self, shape: tuple[int, int], *, half: bool = False) -> np.ndarray:
         """Transfer function on the unshifted FFT grid (``half``: real-FFT grid)."""
         return self.k1 + self.k2 * self.highpass.transfer(shape, half=half)

@@ -44,12 +44,14 @@ from ipstudio.visualization.display import (
     to_uint8,
 )
 from ipstudio.visualization.spectra import (
+    gain_panel,
     radial_profile,
     spectrum_panel,
     spectrum_panel_figure,
-    transfer_panel,
+    zoom_extent,
 )
 
+RESULT_RANGES = ("Original's range", "Result's own range")
 OPERATIONS = (
     "Low-pass",
     "High-pass",
@@ -333,21 +335,37 @@ def _show_panels(
     *,
     padded: bool,
 ) -> None:
+    own_range = (
+        st.radio(
+            "Result display range",
+            RESULT_RANGES,
+            horizontal=True,
+            key="frequency_result_range",
+            help="The original's range is the honest comparison: a result that is darker or "
+            "brighter than the original looks it. The result's own range stretches the result "
+            "by its own percentiles, so its detail stays readable (for example after "
+            "high-frequency emphasis with k1 < 1, which darkens the image).",
+        )
+        == RESULT_RANGES[1]
+    )
     original = fit_for_display(image, settings.display_max_side)
     lo, hi = percentile_limits(original)
+    result_lo, result_hi = percentile_limits(output.preview) if own_range else (lo, hi)
+    result_caption = "own display range" if own_range else "original's display range"
     spectrum, filtered, how = _spectra(image, operation, representation)
-    transfer = transfer_panel(operation.transfer)
+    gains, extent = _transfer_gains(operation)
+    zoom = "" if extent == 0.5 else f", zoomed to +-{extent:g}"
     rows = [
         [
             ("image", "Original", linear_stretch(original, lo, hi)),
             ("spectrum", "Log magnitude spectrum", spectrum),
-            ("transfer", "Transfer function H (scaled to its maximum)", transfer),
+            ("transfer", f"Transfer function |H|{zoom}", gains),
         ],
         [
             (
                 "image",
-                "Result (same display scale as the original)",
-                linear_stretch(output.preview, lo, hi),
+                f"Result ({result_caption})",
+                linear_stretch(output.preview, result_lo, result_hi),
             ),
             ("spectrum", "Filtered spectrum", filtered),
             (
@@ -361,18 +379,34 @@ def _show_panels(
         for column, (kind, caption, content) in zip(st.columns(3), row, strict=True):
             if kind == "image":
                 column.image(content, caption=caption, width="stretch")
-            else:
-                cmap = "viridis" if kind == "transfer" else "magma"
-                figure = spectrum_panel_figure(content, caption, cmap=cmap)
+            elif kind == "transfer":
+                figure = spectrum_panel_figure(
+                    content,
+                    caption,
+                    cmap="viridis",
+                    extent=extent,
+                    vmax=max(1.0, float(content.max())),
+                    colorbar="gain",
+                )
                 column.pyplot(figure, width="stretch")
                 plt.close(figure)
+            else:
+                figure = spectrum_panel_figure(content, caption)
+                column.pyplot(figure, width="stretch")
+                plt.close(figure)
+    zoom_note = (
+        ""
+        if extent == 0.5
+        else f" The transfer function is zoomed to +-{extent:g} cycles per pixel to show the "
+        "cutoff; the spectra show the full range."
+    )
     st.caption(
         f"Spectra: {how}. Both axes run from -0.5 to 0.5 cycles per pixel at the same "
-        "scale, so a circular filter appears circular whatever the image shape."
+        f"scale, so a circular filter appears circular whatever the image shape.{zoom_note}"
     )
 
     st.subheader("Full-resolution detail")
-    detail_view(image, output.read_window, key="frequency_detail")
+    detail_view(image, output.read_window, key="frequency_detail", own_result_range=own_range)
     if not padded:
         st.warning("No padding: look for brightness leaking in from the opposite edges.")
     if isinstance(operation, FilterSpec):
@@ -415,6 +449,18 @@ def _spectra(image: np.ndarray, operation: FrequencyOperation, representation: s
         how = f"averaged over {tiles} tiles of {WELCH_TILE} px (Hann-windowed, Welch)"
     filtered = amplitude * np.abs(operation.transfer(amplitude.shape))
     return spectrum_panel(amplitude), spectrum_panel(filtered), how
+
+
+def _transfer_gains(operation: FrequencyOperation) -> tuple[np.ndarray, float]:
+    """Return the transfer panel's true gains and half-width, zoomed for radial filters."""
+    if isinstance(operation, FilterSpec):
+        radius = operation.cutoff + (operation.width if operation.is_band else 0.0)
+    elif isinstance(operation, EmphasisFilter):
+        radius = operation.cutoff
+    else:  # notch positions and the Laplacian span the whole spectrum
+        return gain_panel(operation.transfer), 0.5
+    extent = zoom_extent(radius)
+    return gain_panel(operation.transfer, operation.response, extent=extent), extent
 
 
 def _difference_image(diff: np.ndarray) -> np.ndarray:

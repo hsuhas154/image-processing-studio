@@ -68,14 +68,14 @@ def test_fit_for_display():
 
 def test_square_panels_keep_circles_circular():
     from ipstudio.visualization.spectra import (
+        gain_panel,
         spectrum_panel,
         spectrum_panel_figure,
         square_frequency_grid,
-        transfer_panel,
     )
 
     spec = FilterSpec("highpass", "gaussian", 0.05)
-    panel = transfer_panel(spec.transfer, 128)
+    panel = gain_panel(spec.transfer, size=128)
     assert panel.shape == (128, 128)
     np.testing.assert_allclose(panel, panel.T, atol=1e-12)  # radially symmetric on screen
     centred = np.zeros((90, 160))
@@ -105,3 +105,26 @@ def test_windowed_amplitude_removes_border_cross():
     windowed = windowed_amplitude(ramp)
     # Energy along the horizontal-frequency axis (the border artefact) drops sharply.
     assert windowed[0, 10:32].sum() < 0.2 * plain[0, 10:32].sum()
+
+
+def test_gain_panel_shows_true_gains_and_zooms():
+    from ipstudio.visualization.spectra import gain_panel, spectrum_panel_figure, zoom_extent
+
+    hfe = EmphasisFilter("ideal", 0.025, 0.3, 2.0)
+    extent = zoom_extent(hfe.cutoff)
+    assert extent == 0.1
+    panel = gain_panel(hfe.transfer, hfe.response, extent=extent, size=200)
+    assert panel[100, 100] == pytest.approx(0.3)  # DC: k1, not rescaled
+    assert panel[0, 0] == pytest.approx(2.3)  # corner, beyond the cutoff: k1 + k2
+    # +-0.1 over 200 samples is 0.001 per sample: the cutoff 0.025 is 25 samples from DC.
+    assert panel[100, 100 + 24] == pytest.approx(0.3)
+    assert panel[100, 100 + 26] == pytest.approx(2.3)
+    np.testing.assert_allclose(hfe.response(np.array([0.0, 0.5])), [0.3, 2.3])
+    full = gain_panel(hfe.transfer, size=64)
+    assert full.shape == (64, 64) and full[32, 32] == 0.3
+    with pytest.raises(ValueError):
+        gain_panel(hfe.transfer, extent=0.1)
+    assert zoom_extent(None) == 0.5 and zoom_extent(0.08) == 0.25 and zoom_extent(0.3) == 0.5
+    fig = spectrum_panel_figure(panel, "t", extent=extent, vmax=2.3, colorbar="gain")
+    assert len(fig.axes) == 2 and fig.axes[1].get_ylabel() == "gain"
+    assert fig.axes[0].get_xlim() == (-0.1, 0.1)

@@ -74,6 +74,12 @@ def test_detail_view_renders():
         detail_view(
             image, lambda w: image[w[0] : w[0] + w[2], w[1] : w[1] + w[3]] * 1.1, key="test"
         )
+        detail_view(
+            image,
+            lambda w: image[w[0] : w[0] + w[2], w[1] : w[1] + w[3]] * 0.3,
+            key="own",
+            own_result_range=True,
+        )
 
     app = AppTest.from_function(page, default_timeout=60).run()
     assert not app.exception

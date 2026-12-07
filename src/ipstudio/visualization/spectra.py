@@ -20,7 +20,9 @@ from ipstudio.visualization.display import percentile_stretch
 
 __all__ = [
     "SPECTRUM_PANEL_SIZE",
+    "ZOOM_EXTENTS",
     "filtering_figure",
+    "gain_panel",
     "phase_image",
     "radial_profile",
     "response_figure",
@@ -29,7 +31,7 @@ __all__ = [
     "spectrum_panel_figure",
     "square_frequency_grid",
     "transfer_image",
-    "transfer_panel",
+    "zoom_extent",
 ]
 
 
@@ -143,26 +145,83 @@ def spectrum_panel(amplitude: np.ndarray, size: int = SPECTRUM_PANEL_SIZE) -> np
     return (shown - low) / (high - low) if high > low else np.zeros_like(shown)
 
 
-def transfer_panel(
-    transfer: Callable[..., np.ndarray], size: int = SPECTRUM_PANEL_SIZE
+def gain_panel(
+    transfer: Callable[..., np.ndarray],
+    response: Callable[[np.ndarray], np.ndarray] | None = None,
+    *,
+    extent: float = 0.5,
+    size: int = SPECTRUM_PANEL_SIZE,
 ) -> np.ndarray:
-    """Transfer function evaluated directly on a square grid, centred, scaled to its maximum.
+    """Return true gains ``|H|``, centred, on a square grid spanning ``+-extent`` cycles/pixel.
 
-    Filters are defined in cycles per pixel, so they can be drawn on any grid; a square one
-    shows a circular filter as a circle.
+    The values are not rescaled, so a colour scale can show the
+    actual gain. Radial filters (those with a ``response(d)``) are evaluated directly at the
+    displayed frequencies, which allows zooming in on a small cutoff; other filters are drawn
+    over the full range from their FFT-grid transfer function.
     """
-    return transfer_image(transfer((size, size)))
+    if response is not None:
+        f = (np.arange(size) - size // 2) * (2.0 * extent / size)  # DC at size // 2
+        gains = response(np.hypot(f[:, None], f[None, :]))
+        return np.abs(np.asarray(gains, dtype=np.float64))
+    if extent != 0.5:
+        raise ValueError("Only radial filters (with a response function) can be zoomed.")
+    return np.abs(center(np.asarray(transfer((size, size)))))
 
 
-def spectrum_panel_figure(panel: np.ndarray, title: str, *, cmap: str = "magma") -> Figure:
-    """Draw a square spectrum panel with both axes in cycles per pixel."""
+ZOOM_EXTENTS = (0.05, 0.1, 0.25, 0.5)
+
+
+def zoom_extent(radius: float | None, *, margin: float = 2.5) -> float:
+    """Smallest half-width in ``ZOOM_EXTENTS`` showing ``margin x radius`` (cycles per pixel).
+
+    A cutoff of 0.025 drawn over the full -0.5 to 0.5 range is a dot of a few screen pixels;
+    zooming to +-0.1 makes its shape readable. ``None`` (no characteristic radius) keeps the
+    full range.
+    """
+    if radius is None:
+        return 0.5
+    return next((z for z in ZOOM_EXTENTS if z >= margin * radius), 0.5)
+
+
+def spectrum_panel_figure(
+    panel: np.ndarray,
+    title: str,
+    *,
+    cmap: str = "magma",
+    extent: float = 0.5,
+    vmax: float = 1.0,
+    colorbar: str | None = None,
+) -> Figure:
+    """Draw a square spectrum panel with both axes in cycles per pixel.
+
+    Parameters
+    ----------
+    panel : np.ndarray
+        Square, centred values.
+    title : str
+        Panel title.
+    cmap : str
+        Matplotlib colour map.
+    extent : float
+        Half-width of the frequency range shown (0.5: the whole spectrum).
+    vmax : float
+        Value mapped to the top of the colour map (the bottom is 0).
+    colorbar : str, optional
+        Label of a colour bar; ``None`` draws none.
+    """
     fig, ax = plt.subplots(figsize=(4.2, 4.2), layout="constrained")
-    ax.imshow(panel, cmap=cmap, extent=(-0.5, 0.5, 0.5, -0.5), vmin=0.0, vmax=1.0)
-    ticks = [-0.5, -0.25, 0.0, 0.25, 0.5]
+    image = ax.imshow(
+        panel, cmap=cmap, extent=(-extent, extent, extent, -extent), vmin=0.0, vmax=vmax
+    )
+    ticks = [-extent, -extent / 2, 0.0, extent / 2, extent]
     ax.set_xticks(ticks)
     ax.set_yticks(ticks)
     ax.set_xlabel("horizontal frequency (cycles/pixel)", fontsize=8)
     ax.set_ylabel("vertical frequency (cycles/pixel)", fontsize=8)
     ax.tick_params(labelsize=7)
     ax.set_title(title, fontsize=9)
+    if colorbar is not None:
+        bar = fig.colorbar(image, ax=ax, fraction=0.046, pad=0.02)
+        bar.set_label(colorbar, fontsize=8)
+        bar.ax.tick_params(labelsize=7)
     return fig
