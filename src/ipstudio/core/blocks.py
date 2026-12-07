@@ -195,16 +195,25 @@ class BlockOperation:
         Label for logs and reports.
     memory : MemoryModel
         Peak-memory model used to plan whole-image versus blocked execution.
+    positional : bool
+        ``func`` also needs to know where its input lies in the image (for example to evaluate
+        a fitted pattern in absolute coordinates); it is then called as
+        ``func(data, window)`` with the ``(row, col, height, width)`` window that was read.
     """
 
-    func: Callable[[np.ndarray], np.ndarray]
+    func: Callable[..., np.ndarray]
     halo: int
     name: str = "operation"
     memory: MemoryModel = field(default_factory=MemoryModel)
+    positional: bool = False
 
     def __post_init__(self) -> None:
         if int(self.halo) != self.halo or self.halo < 0:
             raise ValueError(f"halo must be a non-negative integer; got {self.halo}.")
+
+    def run(self, data: np.ndarray, window: Window) -> np.ndarray:
+        """Apply the operation to ``data`` read from ``window`` of the image."""
+        return np.asarray(self.func(data, window) if self.positional else self.func(data))
 
 
 class BlockSource(Protocol):
@@ -332,7 +341,7 @@ def process_blocks(
 
     def task(block: Block) -> np.ndarray:
         data = source.read(block.read_window)
-        result = np.asarray(operation.func(data))
+        result = operation.run(data, block.read_window)
         if result.shape[:2] != data.shape[:2]:
             raise ValueError(
                 f"{operation.name} changed the block size from {data.shape[:2]} to "

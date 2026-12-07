@@ -53,6 +53,7 @@ __all__ = [
     "log_magnitude",
     "magnitude",
     "pad_reflect",
+    "parabolic_offset",
     "phase",
     "power_spectrum",
     "radial_frequency",
@@ -367,3 +368,16 @@ def analysis_amplitude(
         return np.sqrt(power), f"averaged over {count} tiles of {size} px (Hann-windowed, Welch)"
     data = ensure_2d(as_float_image(band(image) if band is not None else image), "image")
     return windowed_amplitude(data), "exact, from one FFT of the whole image (Hann-windowed)"
+
+
+def parabolic_offset(left: float, centre: float, right: float) -> float:
+    """Vertex offset in ``[-0.5, 0.5]`` of the parabola through three equally spaced samples.
+
+    Locates a peak between grid points: for samples ``y(-1), y(0), y(1)`` around a maximum the
+    vertex lies at ``0.5 (y(-1) - y(1)) / (y(-1) - 2 y(0) + y(1))``. Used to refine
+    correlation peaks and spectral peaks to a fraction of a sample.
+    """
+    denominator = left - 2.0 * centre + right
+    if denominator >= 0:  # not a strict maximum; keep the integer position
+        return 0.0
+    return float(np.clip(0.5 * (left - right) / denominator, -0.5, 0.5))

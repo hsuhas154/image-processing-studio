@@ -54,7 +54,7 @@ def execute(
     height, width = source.shape
     start = time.perf_counter()
     data = source.read((0, 0, height, width))
-    result = np.asarray(operation.func(data))
+    result = operation.run(data, (0, 0, height, width))
     if result.shape[:2] != (height, width):
         raise ValueError(f"{operation.name} changed the image size; operations must preserve it.")
     if nodata is not None:

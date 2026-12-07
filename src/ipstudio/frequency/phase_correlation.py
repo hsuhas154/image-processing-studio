@@ -22,7 +22,13 @@ from dataclasses import dataclass
 import numpy as np
 
 from ipstudio.core.validation import as_float_image, ensure_2d, ensure_same_shape
-from ipstudio.frequency.fft_engine import fft2, frequency_grid, hann_window, ifft2
+from ipstudio.frequency.fft_engine import (
+    fft2,
+    frequency_grid,
+    hann_window,
+    ifft2,
+    parabolic_offset,
+)
 
 __all__ = ["ShiftEstimate", "fourier_shift", "phase_correlation"]
 
@@ -75,10 +81,10 @@ def phase_correlation(
     surface = ifft2(cross / np.maximum(np.abs(cross), 1e-15))
     row, col = np.unravel_index(int(np.argmax(surface)), surface.shape)
 
-    dy = row + _parabolic_offset(
+    dy = row + parabolic_offset(
         surface[(row - 1) % m, col], surface[row, col], surface[(row + 1) % m, col]
     )
-    dx = col + _parabolic_offset(
+    dx = col + parabolic_offset(
         surface[row, (col - 1) % n], surface[row, col], surface[row, (col + 1) % n]
     )
     # Indices past the midpoint are negative shifts (the correlation surface is periodic).
@@ -96,11 +102,3 @@ def fourier_shift(image: np.ndarray, dy: float, dx: float) -> np.ndarray:
     fu, fv = frequency_grid(image.shape)
     ramp = np.exp(-2j * np.pi * (fu * dy + fv * dx))
     return ifft2(fft2(image) * ramp)
-
-
-def _parabolic_offset(left: float, centre: float, right: float) -> float:
-    """Vertex offset in (-0.5, 0.5) of the parabola through three equally spaced samples."""
-    denominator = left - 2.0 * centre + right
-    if denominator >= 0:  # not a strict maximum; keep the integer position
-        return 0.0
-    return float(np.clip(0.5 * (left - right) / denominator, -0.5, 0.5))
