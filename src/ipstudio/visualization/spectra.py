@@ -152,7 +152,7 @@ def gain_panel(
     extent: float = 0.5,
     size: int = SPECTRUM_PANEL_SIZE,
 ) -> np.ndarray:
-    """Return true gains ``|H|``, centred, on a square grid spanning ``+-extent`` cycles/pixel.
+    """Return true gains ``|H|``, centred, on a square grid spanning ``±extent`` cycles/pixel.
 
     The values are not rescaled, so a colour scale can show the
     actual gain. Radial filters (those with a ``response(d)``) are evaluated directly at the
@@ -175,7 +175,7 @@ def zoom_extent(radius: float | None, *, margin: float = 2.5) -> float:
     """Smallest half-width in ``ZOOM_EXTENTS`` showing ``margin x radius`` (cycles per pixel).
 
     A cutoff of 0.025 drawn over the full -0.5 to 0.5 range is a dot of a few screen pixels;
-    zooming to +-0.1 makes its shape readable. ``None`` (no characteristic radius) keeps the
+    zooming to ±0.1 makes its shape readable. ``None`` (no characteristic radius) keeps the
     full range.
     """
     if radius is None:

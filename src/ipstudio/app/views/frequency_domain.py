@@ -356,7 +356,7 @@ def _show_panels(
     show_result, show_crop, result_label = _result_display(output, nodata, lo, hi)
     spectrum, filtered, how = _spectra(image, operation, representation)
     gains, extent = _transfer_gains(operation)
-    zoom = "" if extent == 0.5 else f", zoomed to +-{extent:g}"
+    zoom = "" if extent == 0.5 else f", zoomed to ±{extent:g}"
     rows = [
         [
             ("image", "Original", linear_stretch(original, lo, hi)),
@@ -395,7 +395,7 @@ def _show_panels(
     zoom_note = (
         ""
         if extent == 0.5
-        else f" The transfer function is zoomed to +-{extent:g} cycles per pixel to show the "
+        else f" The transfer function is zoomed to ±{extent:g} cycles per pixel to show the "
         "cutoff; the spectra show the full range."
     )
     st.caption(

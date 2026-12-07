@@ -116,7 +116,7 @@ def test_gain_panel_shows_true_gains_and_zooms():
     panel = gain_panel(hfe.transfer, hfe.response, extent=extent, size=200)
     assert panel[100, 100] == pytest.approx(0.3)  # DC: k1, not rescaled
     assert panel[0, 0] == pytest.approx(2.3)  # corner, beyond the cutoff: k1 + k2
-    # +-0.1 over 200 samples is 0.001 per sample: the cutoff 0.025 is 25 samples from DC.
+    # ±0.1 over 200 samples is 0.001 per sample: the cutoff 0.025 is 25 samples from DC.
     assert panel[100, 100 + 24] == pytest.approx(0.3)
     assert panel[100, 100 + 26] == pytest.approx(2.3)
     np.testing.assert_allclose(hfe.response(np.array([0.0, 0.5])), [0.3, 2.3])

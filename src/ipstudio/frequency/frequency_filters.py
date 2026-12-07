@@ -173,7 +173,7 @@ class FilterSpec:
                 ratio = (d**2 - c**2) / (d * w)  # -inf at DC: H = 1
                 out = 1.0 - np.exp(-(ratio**2))
             else:
-                ratio = (d * w) / (d**2 - c**2)  # +-inf on the band centre: H = 0
+                ratio = (d * w) / (d**2 - c**2)  # ±inf on the band centre: H = 0
                 out = 1.0 / (1.0 + ratio ** (2 * int(self.order)))
         return np.nan_to_num(out, nan=0.0)
 
