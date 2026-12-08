@@ -14,6 +14,7 @@ import numpy as np
 
 from ipstudio.core.types import Raster
 from ipstudio.core.validation import as_float_image, ensure_in_range
+from ipstudio.spatial.enhancement import stretch
 
 __all__ = [
     "PreviewAccumulator",
@@ -203,12 +204,11 @@ def percentile_limits(
 
 
 def linear_stretch(image: np.ndarray, lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
-    """Map ``[lo, hi]`` to ``[0, 1]`` and clip; use limits from a reference image to compare."""
-    image = as_float_image(image)
-    data = image if image.ndim == 3 else image[:, :, None]
-    span = np.where(hi > lo, hi - lo, 1.0)
-    out = np.clip((data - lo) / span, 0.0, 1.0)
-    return out if image.ndim == 3 else out[:, :, 0]
+    """Map ``[lo, hi]`` to ``[0, 1]`` and clip; use limits from a reference image to compare.
+
+    The display name for :func:`ipstudio.spatial.enhancement.stretch`.
+    """
+    return stretch(image, lo, hi)
 
 
 def finest_visible_period(width: int, shown_width: int) -> float:
