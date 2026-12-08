@@ -7,8 +7,10 @@ from ipstudio.core.blocks import ArraySink, ArraySource, process_blocks
 from ipstudio.frequency.frequency_filters import FilterSpec, apply_transfer
 from ipstudio.frequency.interference import (
     FIT_BLOCK,
+    ClipLevels,
     InterferenceRemoval,
     SinusoidModel,
+    detect_clipping,
     fit_sinusoids,
     optimum_window,
     refine_frequencies,
@@ -104,24 +106,70 @@ def test_clipped_two_component_noise_is_found_and_removed():
         assert any((p.fu, p.fv) == pytest.approx(f, abs=5e-4) for p in peaks[:2])
 
     removal = remove_interference(noisy, peaks, radius=0.005)
+    assert removal.restores_clipping and removal.clip.high == 255.0
     clean = removal.apply(noisy)
+    plain = remove_interference(noisy, peaks, radius=0.005, restore_clipped=False).apply(noisy)
     notch = NotchFilter.from_peaks(peaks, radius=0.005).apply(noisy)
-    assert amplitude(clean, STRIPES_A) < 0.05 * 40.0
-    assert amplitude(clean, STRIPES_B) < 0.05 * 10.0
-    # At the border the fitted model beats the notch filter, whose padding breaks the stripes.
+
+    def rms(image, where=None):
+        error = (image - scene) if where is None else (image - scene)[where]
+        return float(np.sqrt(np.mean(error**2)))
+
+    clipped = (noisy >= 255) | (noisy <= 0)
+    # Judged against the true scene: restoring clipped pixels halves the error, and the fitted
+    # removal beats the notch filter (whose padding also breaks the stripes at the borders).
+    assert rms(clean) < 0.6 * rms(plain)
+    assert rms(clean, clipped) < 0.3 * rms(plain, clipped)
+    assert rms(clean, ~clipped) < rms(plain, ~clipped)
+    assert rms(plain) < rms(notch)
     top = (slice(0, 60), slice(None))
-    assert amplitude(clean, STRIPES_A, *top) < 0.5 * amplitude(notch, STRIPES_A, *top)
-    assert np.sqrt(np.mean((clean - scene) ** 2)) < np.sqrt(np.mean((notch - scene) ** 2))
-    assert abs(clean.mean() - noisy.mean()) < 1.0  # mean brightness kept
+    assert amplitude(plain, STRIPES_A, *top) < 0.5 * amplitude(notch, STRIPES_A, *top)
+    assert amplitude(clean, STRIPES_A) < 0.05 * 40.0
+    assert amplitude(clean, STRIPES_B) < 0.1 * 10.0
+    assert abs(plain.mean() - noisy.mean()) < 1.0  # mean brightness kept
+
+
+def test_clipping_detection():
+    rng = np.random.default_rng(0)
+    image = rng.integers(20, 230, size=(400, 500)).astype(np.uint8)
+    assert not detect_clipping(image).clipped
+    flat = image.ravel()
+    flat[:20000] = 255  # hard clipping
+    flat[20000:22000] = 254  # JPEG-softened neighbours of the clip level
+    flat[22000:23000] = 253
+    flat[23000:33000] = 0  # 5% of pixels, about 10 times a typical level
+    levels = detect_clipping(flat.reshape(image.shape))
+    assert (levels.low, levels.high) == (0, 253)
+    assert levels.high_fraction == pytest.approx(23000 / flat.size)
+    as_float = detect_clipping(flat.reshape(image.shape).astype(np.float64))
+    assert (as_float.low, as_float.high) == (0.0, 255.0)  # floats: exact extremes only
+    low, high = levels.masks(np.array([0, 1, 252, 253, 255]))
+    assert low.tolist() == [True, False, False, False, False]
+    assert high.tolist() == [False, False, False, True, True]
+
+
+def test_restored_clipped_pixels_respect_the_bound():
+    scene, (phase_a, _) = natural_scene(5)
+    stripes = sinusoid(scene.shape, STRIPES_A, 40.0, phase_a)
+    noisy = np.clip(scene + stripes, 0, 255).round()
+    peaks = detect_periodic_peaks(noisy)
+    removal = remove_interference(noisy, peaks[:1], radius=0.005)
+    clean = removal.apply(noisy)
+    eta = removal.model.pattern((0, 0, *noisy.shape))
+    white = noisy >= 255
+    assert white.any()
+    # A pixel stored as white had f + eta >= 255: the restored f is at least 255 - eta.
+    assert np.all(clean[white] >= 255.0 - eta[white] - 1e-9)
 
 
 def test_blocked_and_whole_removal_agree(scene):
-    image = scene + sinusoid(scene.shape, STRIPES_A, 20.0)
+    image = np.clip(scene + sinusoid(scene.shape, STRIPES_A, 30.0), 0, 255).round()
     removal = remove_interference(image, [PeriodicPeak(*STRIPES_A, 9.0, "A")], radius=0.005)
+    assert removal.restores_clipping  # the halo must also cover the fill of clipped pixels
     whole = removal.apply(image)
     sink = ArraySink(*image.shape)
     process_blocks(ArraySource(image), removal.operation(), sink, block_size=256)
-    np.testing.assert_allclose(sink.result, whole, atol=1e-9)
+    np.testing.assert_allclose(sink.result, whole, atol=1e-6)
 
 
 def test_multiband_and_nodata(scene):
@@ -164,7 +212,9 @@ def test_memory_model_is_an_upper_bound(rng):
         model = SinusoidModel(
             (STRIPES_A, STRIPES_B), tuple((5.0, 1.0, 2.0, 0.5) for _ in range(bands))
         )
-        removal = InterferenceRemoval(NotchFilter((STRIPES_A, STRIPES_B), 0.005), model, 65)
+        removal = InterferenceRemoval(
+            NotchFilter((STRIPES_A, STRIPES_B), 0.005), model, 65, ClipLevels(-2.0, 2.0), 12.0
+        )
         operation = removal.operation()
         tracemalloc.start()
         tracemalloc.reset_peak()

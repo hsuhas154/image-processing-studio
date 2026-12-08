@@ -30,7 +30,8 @@ black boxes.
 * Periodic-noise removal: automatic detection of spectral spikes against their local
   background (including harmonics and mixing products of clipped noise), then either notch
   filtering or optimum notch filtering with fitted sinusoids, which stays clean up to the
-  borders. Phase correlation for sub-pixel translation between images.
+  borders; pixels clipped in the noisy image are restored from their neighbours. Phase
+  correlation for sub-pixel translation between images.
 
 **Full scenes** (`ipstudio.core.blocks`, `ipstudio.io.block_io`)
 

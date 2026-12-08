@@ -25,6 +25,15 @@ slightly wrong frequency drifts out of phase across a large image, so each prima
 is first refined to the maximum of the windowed periodogram (the maximum-likelihood estimate
 for a sinusoid in noise).
 
+Clipped pixels (saturated white, crushed black) have lost their true value: a pixel stored as
+white only tells that ``f + eta`` was at least the clip level, so ``f >= level - eta``. They
+are restored as missing data. Near clipping the weight is blended towards 1 (clipped pixels
+corrupt the local covariance), the noise is subtracted from the unclipped pixels, and each
+clipped pixel is filled from unclipped neighbours on the same side of the range (normalized
+convolution, so a white sky is never filled from a dark tower next to it), never beyond its
+bound. Lossy compression softens clipping into a band of a few levels, which
+:func:`detect_clipping` finds from the histogram.
+
 The mean brightness is kept: the model's constant term is fitted but not subtracted, and the
 weights are bounded.
 """
@@ -35,7 +44,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.ndimage import uniform_filter
+from scipy.ndimage import gaussian_filter, uniform_filter
 
 from ipstudio.core.blocks import (
     ArraySource,
@@ -50,8 +59,10 @@ from ipstudio.frequency.fft_engine import parabolic_offset
 from ipstudio.frequency.notch import NotchFilter, PeriodicPeak
 
 __all__ = [
+    "ClipLevels",
     "InterferenceRemoval",
     "SinusoidModel",
+    "detect_clipping",
     "fit_sinusoids",
     "optimum_window",
     "refine_frequencies",
@@ -65,6 +76,14 @@ FIT_BLOCK = 512
 #: Optimum weights are clipped to ``[0, MAX_WEIGHT]``: a weight far above 1 would mean the
 #: estimate correlates with scene content rather than with the noise.
 MAX_WEIGHT = 1.5
+#: Near clipping the weight moves to 1 in proportion to the local clipped fraction times this.
+CLIP_BLEND = 4.0
+#: A histogram end is clipping when it holds this fraction of pixels and ``CLIP_PEAK`` times
+#: the typical count of the nearby levels; the band extends while counts exceed ``CLIP_TAIL``
+#: times that typical count (lossy compression softens clipping into a few levels).
+CLIP_FRACTION = 0.005
+CLIP_PEAK = 5.0
+CLIP_TAIL = 1.2
 
 
 def _complex_axes(frequencies: Sequence[Frequency], window: Window):
@@ -159,14 +178,23 @@ def fit_sinusoids(
     image: np.ndarray | BlockSource,
     frequencies: Sequence[Frequency],
     *,
+    clip: ClipLevels | None = None,
+    clip_window: int = 0,
     nodata: float | None = None,
     workers: int = 1,
 ) -> SinusoidModel:
     """Least-squares fit of sinusoids at fixed frequencies, per band, in one streaming pass.
 
     The design matrix ``D`` holds a constant and the cos and sin of every frequency; the
-    normal equations ``D^T D c = D^T g`` are accumulated block by block, so memory does not
+    normal equations ``D^T W D c = D^T W g`` are accumulated block by block, so memory does not
     grow with the image. The constant absorbs the mean and is not part of the model.
+
+    With ``clip``, each pixel is weighted by ``(1 - p)^2``, where ``p`` is the fraction of
+    clipped pixels in its ``clip_window`` neighbourhood. Clipping distorts the noise there (it
+    creates harmonics and mixing products with their own phases), and clipped pixels are
+    restored separately; the model should describe the unclipped image. The weight depends on
+    the neighbourhood, not on the pixel's own value: selecting pixels by value biases the fit
+    (in a white sky only the stripes' troughs survive clipping).
     """
     if not frequencies:
         raise ValueError("At least one frequency is needed.")
@@ -174,6 +202,7 @@ def fit_sinusoids(
     k = len(frequencies)
     gram = np.zeros((2 * k + 1, 2 * k + 1))
     moments: np.ndarray | None = None
+    weighted = clip is not None and clip.clipped and clip_window > 1
 
     def consume(window: Window, data: np.ndarray) -> None:
         nonlocal moments
@@ -182,8 +211,16 @@ def fit_sinusoids(
         design[:, :-1] = _basis(frequencies, window)[keep]
         design[:, -1] = 1.0
         values = data.reshape(data.shape[0] * data.shape[1], -1)[keep]
-        gram[:] += design.T @ design
-        block_moments = design.T @ values  # (2K+1, bands)
+        if weighted:
+            low, high = clip.masks(data)
+            clipped = (low | high) if data.ndim == 2 else np.any(low | high, axis=2)
+            share = uniform_filter(clipped.astype(np.float64), clip_window, mode="reflect")
+            weight = ((1.0 - share) ** 2).ravel()[keep]
+            gram[:] += design.T @ (design * weight[:, None])
+            block_moments = design.T @ (values * weight[:, None])
+        else:
+            gram[:] += design.T @ design
+            block_moments = design.T @ values  # (2K+1, bands)
         moments = block_moments if moments is None else moments + block_moments
 
     _reduce(source, consume, workers)
@@ -294,24 +331,145 @@ def optimum_window(
     return size if size % 2 else size + 1
 
 
-def _optimum_subtract(
-    data: np.ndarray, eta: np.ndarray, size: int, floor: np.ndarray
-) -> np.ndarray:
-    """``g - w eta`` per band with the locally optimal weight ``w`` (``size x size`` means)."""
-    g3 = data if data.ndim == 3 else data[:, :, None]
-    e3 = eta if eta.ndim == 3 else eta[:, :, None]
-    out = np.empty(g3.shape)
-    for b in range(g3.shape[2]):
-        g, e = g3[:, :, b], e3[:, :, b]
-        mean_g = uniform_filter(g, size, mode="reflect")
-        mean_e = uniform_filter(e, size, mode="reflect")
-        cov = uniform_filter(g * e, size, mode="reflect") - mean_g * mean_e
-        var = uniform_filter(e * e, size, mode="reflect") - mean_e * mean_e
-        weight = np.where(
-            var > floor[b], np.clip(cov / np.maximum(var, 1e-300), 0.0, MAX_WEIGHT), 0.0
+@dataclass(frozen=True)
+class ClipLevels:
+    """Clipping of an image: values ``<= low`` or ``>= high`` lost their true value.
+
+    ``None`` means that end of the range is not clipped. The fractions are the share of valid
+    pixels in each clipped band (for reporting).
+    """
+
+    low: float | None = None
+    high: float | None = None
+    low_fraction: float = 0.0
+    high_fraction: float = 0.0
+
+    @property
+    def clipped(self) -> bool:
+        """Whether either end is clipped."""
+        return self.low is not None or self.high is not None
+
+    def masks(self, data: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Boolean masks of low- and high-clipped pixels of ``data``."""
+        low = data <= self.low if self.low is not None else np.zeros(data.shape, dtype=bool)
+        high = data >= self.high if self.high is not None else np.zeros(data.shape, dtype=bool)
+        return low, high
+
+
+def _source_dtype(source: BlockSource) -> np.dtype:
+    """Return the data type of a source (``ArraySource`` and ``RasterSource`` expose it)."""
+    dtype = getattr(source, "dtype", None)
+    return np.dtype(dtype) if dtype is not None else np.dtype(np.float64)
+
+
+def detect_clipping(
+    image: np.ndarray | BlockSource, *, nodata: float | None = None, workers: int = 1
+) -> ClipLevels:
+    """Find clipping at either end of the value range (two passes over the image).
+
+    Integer data: an exact histogram. An end is clipped when its level holds at least
+    ``CLIP_FRACTION`` of the pixels and ``CLIP_PEAK`` times the typical count of the nearby
+    levels; the band then extends inwards while counts stay above ``CLIP_TAIL`` times that
+    typical count. Floating-point data: an end is clipped when the extreme value itself holds
+    ``CLIP_FRACTION`` of the pixels.
+    """
+    source = _as_source(image)
+    low, high, total = np.inf, -np.inf, 0
+
+    def bounds(window: Window, data: np.ndarray) -> None:
+        nonlocal low, high, total
+        values = data[_valid(data, nodata).reshape(data.shape[:2])]
+        if values.size:
+            low, high = min(low, float(values.min())), max(high, float(values.max()))
+            total += values.size
+
+    _reduce(source, bounds, workers)
+    if total == 0 or not high > low:
+        return ClipLevels()
+    if not np.issubdtype(_source_dtype(source), np.integer):
+        at_low = at_high = 0
+
+        def extremes(window: Window, data: np.ndarray) -> None:
+            nonlocal at_low, at_high
+            values = data[_valid(data, nodata).reshape(data.shape[:2])]
+            at_low += int(np.count_nonzero(values == low))
+            at_high += int(np.count_nonzero(values == high))
+
+        _reduce(source, extremes, workers)
+        lo_ok, hi_ok = at_low / total >= CLIP_FRACTION, at_high / total >= CLIP_FRACTION
+        return ClipLevels(
+            low if lo_ok else None,
+            high if hi_ok else None,
+            at_low / total if lo_ok else 0.0,
+            at_high / total if hi_ok else 0.0,
         )
-        out[:, :, b] = g - weight * e
-    return out if data.ndim == 3 else out[:, :, 0]
+
+    offset = int(low)
+    counts = np.zeros(int(high) - offset + 1, dtype=np.int64)
+
+    def histogram(window: Window, data: np.ndarray) -> None:
+        values = data[_valid(data, nodata).reshape(data.shape[:2])]
+        counts[:] += np.bincount(values.astype(np.int64).ravel() - offset, minlength=counts.size)
+
+    _reduce(source, histogram, workers)
+    shares = counts / total
+
+    def band(order: np.ndarray) -> tuple[int, float] | None:
+        typical = float(np.median(order[10:40])) if order.size > 40 else 0.0
+        if order[0] < CLIP_FRACTION or order[0] < CLIP_PEAK * typical:
+            return None
+        width = 1
+        while width < min(order.size, 32) and order[width] > CLIP_TAIL * typical:
+            width += 1
+        return width - 1, float(order[:width].sum())
+
+    low_band, high_band = band(shares), band(shares[::-1])
+    return ClipLevels(
+        offset + low_band[0] if low_band else None,
+        offset + counts.size - 1 - high_band[0] if high_band else None,
+        low_band[1] if low_band else 0.0,
+        high_band[1] if high_band else 0.0,
+    )
+
+
+def _remove_band(
+    g: np.ndarray,
+    eta: np.ndarray,
+    size: int,
+    floor: float,
+    clip: ClipLevels,
+    sigma: float,
+    spread: float,
+) -> np.ndarray:
+    """Optimum subtraction for one band, with restoration of clipped pixels."""
+    mean_g = uniform_filter(g, size, mode="reflect")
+    mean_e = uniform_filter(eta, size, mode="reflect")
+    cov = uniform_filter(g * eta, size, mode="reflect") - mean_g * mean_e
+    var = uniform_filter(eta * eta, size, mode="reflect") - mean_e * mean_e
+    weight = np.where(var > floor, np.clip(cov / np.maximum(var, 1e-300), 0.0, MAX_WEIGHT), 0.0)
+    low, high = clip.masks(g)
+    clipped = low | high
+    if not clipped.any() or sigma <= 0:
+        return g - weight * eta
+    # Clipped pixels corrupt the local covariance: move the weight towards 1 there.
+    blend = np.minimum(
+        1.0, CLIP_BLEND * uniform_filter(clipped.astype(np.float64), size, mode="reflect")
+    )
+    weight = (1.0 - blend) * weight + blend
+    restored = g - weight * eta
+    valid = ~clipped
+    for mask, level, side in ((high, clip.high, 1.0), (low, clip.low, -1.0)):
+        if level is None or not mask.any():
+            continue
+        # Fill from unclipped neighbours on the same side of the range only.
+        source = valid & (side * (restored - level) > -2.0 * spread)
+        total = gaussian_filter(np.where(source, restored, 0.0), sigma, mode="reflect")
+        weights = gaussian_filter(source.astype(np.float64), sigma, mode="reflect")
+        bound = level - eta  # the true value is at least (white) or at most (black) this
+        fill = np.where(weights > 1e-3, total / np.maximum(weights, 1e-12), bound)
+        limit = np.maximum(fill, bound) if side > 0 else np.minimum(fill, bound)
+        restored[mask] = limit[mask]
+    return restored
 
 
 @dataclass(frozen=True)
@@ -327,11 +485,17 @@ class InterferenceRemoval:
         Fitted noise.
     window : int
         Side of the neighbourhood of the optimum weights (odd).
+    clip : ClipLevels
+        Clipping of the input; clipped pixels are restored when ``fill_sigma > 0``.
+    fill_sigma : float
+        Gaussian width (pixels) of the fill of clipped pixels; 0 disables restoration.
     """
 
     notch: NotchFilter
     model: SinusoidModel
     window: int
+    clip: ClipLevels = ClipLevels()
+    fill_sigma: float = 0.0
 
     @property
     def centers(self) -> tuple[Frequency, ...]:
@@ -342,28 +506,44 @@ class InterferenceRemoval:
         """Notch transfer at the noise frequencies (for display)."""
         return self.notch.transfer(shape, half=half)
 
+    @property
+    def restores_clipping(self) -> bool:
+        """Whether clipped pixels are restored."""
+        return self.clip.clipped and self.fill_sigma > 0
+
     def reach(self, tolerance: float = 1e-3) -> int:
-        """Halo of the optimum weights: half the window."""
-        return self.window // 2
+        """Halo: half the weight window, plus the fill's Gaussian support when restoring."""
+        fill = int(4.0 * self.fill_sigma + 0.5) if self.restores_clipping else 0
+        return self.window // 2 + fill
 
     def operation(self) -> BlockOperation:
         """Positional block operation: evaluates the model where the block lies."""
-        power = 0.5 * np.sum(self.model.amplitudes() ** 2, axis=1)
-        floor = 1e-3 * np.maximum(power, 1e-12)  # no weight where the model is ~zero
+        amplitudes = self.model.amplitudes()
+        floor = 1e-3 * np.maximum(0.5 * np.sum(amplitudes**2, axis=1), 1e-12)
+        spread = amplitudes.sum(axis=1)  # largest possible noise excursion per band
+        sigma = self.fill_sigma if self.restores_clipping else 0.0
 
         def func(data: np.ndarray, window: Window) -> np.ndarray:
             eta = self.model.pattern(window)
-            if data.ndim == 3 and eta.ndim == 2:
-                eta = np.repeat(eta[:, :, None], data.shape[2], axis=2)
-            return _optimum_subtract(data, eta, self.window, floor)
+            g3 = data if data.ndim == 3 else data[:, :, None]
+            e3 = eta if eta.ndim == 3 else np.repeat(eta[:, :, None], g3.shape[2], axis=2)
+            out = np.empty(g3.shape)
+            for b in range(g3.shape[2]):
+                m = min(b, len(floor) - 1)
+                out[:, :, b] = _remove_band(
+                    g3[:, :, b], e3[:, :, b], self.window, floor[m], self.clip, sigma, spread[m]
+                )
+            return out if data.ndim == 3 else out[:, :, 0]
 
         return BlockOperation(
             func=func,
-            halo=self.window // 2,
+            halo=self.reach(),
             name=f"interference_removal_{len(self.centers)}",
             # Per band: output and model (8 + 8). Single-band working set: complex pattern
-            # (16), product images and four box means (6 x 8).
-            memory=MemoryModel(per_band=16.0, work=64.0, extra=0.0, pad=0, margin=1.25),
+            # (16), product images and box means (6 x 8), clipping masks, blend and the two
+            # Gaussian sums of the fill (5 x 8), plus temporaries: 120 bytes per pixel keeps
+            # the estimate above the tracemalloc measurement (tests/frequency).
+            memory=MemoryModel(per_band=16.0, work=120.0, extra=0.0, pad=0, margin=1.25),
             positional=True,
         )
 
@@ -373,12 +553,23 @@ class InterferenceRemoval:
         return self.operation().run(data, (0, 0, data.shape[0], data.shape[1]))
 
 
+def fill_sigma_for(frequencies: Sequence[Frequency]) -> float:
+    """Fill width for clipped pixels: 0.4 of the longest period, between 4 and 30 px.
+
+    Clipped bands are about half a period wide; the fill must reach across them from the
+    unclipped pixels on either side.
+    """
+    longest = max(1.0 / float(np.hypot(fu, fv)) for fu, fv in frequencies)
+    return float(np.clip(0.4 * longest, 4.0, 30.0))
+
+
 def remove_interference(
     image: np.ndarray | BlockSource,
     peaks: Sequence[PeriodicPeak],
     *,
     radius: float,
     window: int | None = None,
+    restore_clipped: bool = True,
     nodata: float | None = None,
     workers: int = 1,
 ) -> InterferenceRemoval:
@@ -386,7 +577,8 @@ def remove_interference(
 
     Primary peaks (``origin`` a single letter) are refined to the periodogram maximum; harmonics
     and mixing products are placed exactly at the same integer combinations of the refined
-    primaries, as distortion produces them.
+    primaries, as distortion produces them. With ``restore_clipped`` the input's clipping is
+    detected and clipped pixels are restored from their neighbours.
     """
     peaks = list(peaks)
     if not peaks:
@@ -405,9 +597,16 @@ def remove_interference(
         refined[p.origin] if p.origin in refined else _combination_frequency(p, refined)
         for p in peaks
     ]
-    model = fit_sinusoids(image, frequencies, nodata=nodata, workers=workers)
+    window = window or optimum_window(frequencies)
+    clip = (
+        detect_clipping(image, nodata=nodata, workers=workers) if restore_clipped else ClipLevels()
+    )
+    model = fit_sinusoids(
+        image, frequencies, clip=clip, clip_window=window, nodata=nodata, workers=workers
+    )
     notch = NotchFilter(tuple(frequencies), radius=radius)
-    return InterferenceRemoval(notch, model, window or optimum_window(frequencies))
+    sigma = fill_sigma_for(frequencies) if restore_clipped else 0.0
+    return InterferenceRemoval(notch, model, window, clip, sigma)
 
 
 def _combination_frequency(peak: PeriodicPeak, primaries: dict[str, Frequency]) -> Frequency:

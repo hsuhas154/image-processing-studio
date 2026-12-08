@@ -423,6 +423,11 @@ class ArraySource:
         """``(height, width)``."""
         return self._array.shape[:2]
 
+    @property
+    def dtype(self) -> np.dtype:
+        """Data type of the array (windows are served in it)."""
+        return self._array.dtype
+
     def read(self, window: Window) -> np.ndarray:
         """Return a view of ``window`` (no copy, native dtype)."""
         row, col, h, w = window

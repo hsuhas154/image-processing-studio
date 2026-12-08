@@ -185,3 +185,44 @@ def test_fitted_interference_removal_controls_and_table():
     assert app.dataframe  # the peaks table
     selector.set_value(selector.value[:1]).run()  # deselecting refits without error
     assert not app.exception
+
+
+def test_frequency_page_removes_periodic_noise_end_to_end():
+    """Render the whole page on a striped image with both removal methods and every display."""
+
+    def page():
+        import numpy as np
+
+        from ipstudio.app.components import ImageSource
+        from ipstudio.app.views import frequency_domain
+        from ipstudio.core.types import Raster
+
+        y, x = np.mgrid[:600, :800]
+        rng = np.random.default_rng(0)
+        data = np.clip(
+            140
+            + rng.normal(size=(600, 800)) * 3
+            + 40 * np.cos(2 * np.pi * 0.0174 * y + 0.7)
+            + 10 * np.cos(2 * np.pi * 0.0521 * x),
+            0,
+            255,
+        ).astype(np.uint8)
+        source = ImageSource("striped", Raster(data, ("gray",), source_dtype="uint8"))
+        frequency_domain.select_image_source = lambda: source
+        frequency_domain.render()
+
+    app = AppTest.from_function(page, default_timeout=180).run()
+    assert not app.exception
+    next(s for s in app.sidebar.selectbox if s.label == "Type").select(
+        "Notch reject (auto-detect)"
+    ).run()
+    assert not app.exception, app.exception
+    assert any(m.label == "Periodic components removed" for m in app.metric)
+    assert any("Removes" in m.label for m in app.metric)
+    for display in ("Result's own range", "Equalized", "Original's range"):
+        next(r for r in app.radio if r.label == "Result display").set_value(display).run()
+        assert not app.exception, (display, app.exception)
+    next(r for r in app.sidebar.radio if r.label == "Removal method").set_value(
+        "Notch filter"
+    ).run()
+    assert not app.exception, app.exception

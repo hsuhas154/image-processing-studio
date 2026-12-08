@@ -373,17 +373,26 @@ def _notch_controls(
         return None
     if method == REMOVAL_METHODS[1]:
         return NotchFilter.from_peaks(selected, radius=radius)
-    return _fitted_removal(image, selected, radius, f"{image_key}|{selected!r}|{radius}")
+    restore = sb.checkbox(
+        "Restore clipped pixels",
+        value=True,
+        help="Where the noisy image is clipped (pure white or black, or the few levels next to "
+        "them in a JPEG), the true values are lost. Restore them from unclipped neighbours on "
+        "the same side of the range, never beyond what the clipping allows.",
+    )
+    signature = f"{image_key}|{selected!r}|{radius}|restore={restore}"
+    return _fitted_removal(image, selected, radius, restore, signature)
 
 
 def _fitted_removal(
-    image: np.ndarray, peaks: list[PeriodicPeak], radius: float, signature: str
+    image: np.ndarray, peaks: list[PeriodicPeak], radius: float, restore: bool, signature: str
 ) -> InterferenceRemoval:
-    """Fit the interference once per image and selection (two passes over the image)."""
+    """Fit the interference once per image and selection (a few passes over the image)."""
     cached = st.session_state.get("interference_fit")
     if cached is None or cached[0] != signature:
         with st.spinner("Fitting the periodic noise..."):
-            cached = (signature, remove_interference(image, peaks, radius=radius))
+            removal = remove_interference(image, peaks, radius=radius, restore_clipped=restore)
+            cached = (signature, removal)
         st.session_state["interference_fit"] = cached
     return cached[1]
 
@@ -416,6 +425,18 @@ def _show_peaks(peaks: list[PeriodicPeak], operation: FrequencyOperation) -> Non
             row["fitted amplitude"] = round(amplitude[label], 2) if label in amplitude else None
         rows.append(row)
     st.dataframe(pd.DataFrame(rows), hide_index=True)
+    if isinstance(operation, InterferenceRemoval) and operation.restores_clipping:
+        clip = operation.clip
+        parts = []
+        if clip.low is not None:
+            parts.append(f"{clip.low_fraction:.1%} at or below {clip.low:g}")
+        if clip.high is not None:
+            parts.append(f"{clip.high_fraction:.1%} at or above {clip.high:g}")
+        st.caption(
+            f"Clipped pixels restored from their neighbours: {' and '.join(parts)}. Their true "
+            "values were lost in the noisy image; the restoration respects the bound the "
+            "clipping implies."
+        )
     st.caption(
         "Frequencies in cycles per pixel; score in robust standard deviations above the local "
         "background; fitted amplitude in image units (mean over bands). Regular ground "
@@ -440,7 +461,8 @@ def _acting_period(operation: FrequencyOperation) -> tuple[float | None, str]:
         return 4.0, "Sharpens detail finer than"  # the 3 x 3 stencil acts on 2 to 4 px periods
     if isinstance(operation, (NotchFilter, InterferenceRemoval)):
         period = min(1.0 / float(np.hypot(fu, fv)) for fu, fv in operation.centers)
-        action = "Removes" if operation.kind == "reject" else "Keeps only"
+        removes = isinstance(operation, InterferenceRemoval) or operation.kind == "reject"
+        action = "Removes" if removes else "Keeps only"
         if len(operation.centers) == 1:
             return period, f"{action} a pattern with period"
         return period, f"{action} patterns down to period"
