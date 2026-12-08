@@ -22,7 +22,7 @@ from ipstudio.core.planning import ExecutionPlan, MemoryPolicy, plan_execution
 from ipstudio.core.types import Raster
 from ipstudio.io.block_io import GeoTiffSink, RasterSource, reduce_raster
 from ipstudio.io.raster_io import read_raster, write_geotiff
-from ipstudio.spatial.histogram import EqualizationMap, array_feed, build_equalization
+from ipstudio.spatial.histogram import IntensityMap, array_feed, build_equalization
 from ipstudio.visualization.display import PreviewAccumulator
 
 __all__ = ["APP_RUNS_DIR", "RunOutput", "result_equalization", "run_operation", "save_output"]
@@ -132,7 +132,7 @@ def run_operation(
     return RunOutput(plan, preview.preview, report.seconds, path=path)
 
 
-def result_equalization(output: RunOutput, *, nodata: float | None = None) -> EqualizationMap:
+def result_equalization(output: RunOutput, *, nodata: float | None = None) -> IntensityMap:
     """Equalization mapping of the full-resolution output (not of its preview).
 
     Two passes over the output: in memory for whole-image runs, block by block from the

@@ -38,7 +38,7 @@ from ipstudio.frequency.presets import (
 from ipstudio.io.color import LUMA_WEIGHTS
 from ipstudio.io.image_io import encode_image
 from ipstudio.io.tiling import TilePair
-from ipstudio.spatial.histogram import EqualizationMap
+from ipstudio.spatial.histogram import IntensityMap
 from ipstudio.visualization.display import (
     finest_visible_period,
     fit_for_display,
@@ -645,7 +645,7 @@ def _result_display(output: RunOutput, nodata, lo: np.ndarray, hi: np.ndarray):
     return (lambda data: linear_stretch(data, lo, hi)), None, RESULT_LABELS[0]
 
 
-def _equalization(output: RunOutput, nodata) -> EqualizationMap:
+def _equalization(output: RunOutput, nodata) -> IntensityMap:
     """Equalization mapping of the current result, computed once per result."""
     signature = st.session_state.get("frequency_signature")
     cached = st.session_state.get("frequency_equalization")
