@@ -151,20 +151,23 @@ def gain_panel(
     *,
     extent: float = 0.5,
     size: int = SPECTRUM_PANEL_SIZE,
+    evaluate: Callable[[np.ndarray, np.ndarray], np.ndarray] | None = None,
 ) -> np.ndarray:
     """Return true gains ``|H|``, centred, on a square grid spanning ``±extent`` cycles/pixel.
 
-    The values are not rescaled, so a colour scale can show the
-    actual gain. Radial filters (those with a ``response(d)``) are evaluated directly at the
-    displayed frequencies, which allows zooming in on a small cutoff; other filters are drawn
-    over the full range from their FFT-grid transfer function.
+    The values are not rescaled, so a colour scale can show the actual gain. Filters that can
+    be evaluated at arbitrary frequencies (a radial ``response(d)``, or ``evaluate(fu, fv)``
+    for any filter, such as notches) are computed directly at the displayed frequencies, which
+    allows zooming in on small structures near DC; other filters are drawn over the full range
+    from their FFT-grid transfer function.
     """
+    f = (np.arange(size) - size // 2) * (2.0 * extent / size)  # DC at size // 2
     if response is not None:
-        f = (np.arange(size) - size // 2) * (2.0 * extent / size)  # DC at size // 2
-        gains = response(np.hypot(f[:, None], f[None, :]))
-        return np.abs(np.asarray(gains, dtype=np.float64))
+        return np.abs(np.asarray(response(np.hypot(f[:, None], f[None, :])), dtype=np.float64))
+    if evaluate is not None:
+        return np.abs(np.asarray(evaluate(f[:, None], f[None, :]), dtype=np.float64))
     if extent != 0.5:
-        raise ValueError("Only radial filters (with a response function) can be zoomed.")
+        raise ValueError("Only filters that can be evaluated at any frequency can be zoomed.")
     return np.abs(center(np.asarray(transfer((size, size)))))
 
 

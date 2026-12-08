@@ -506,6 +506,10 @@ class InterferenceRemoval:
         """Notch transfer at the noise frequencies (for display)."""
         return self.notch.transfer(shape, half=half)
 
+    def response_at(self, fu: np.ndarray, fv: np.ndarray) -> np.ndarray:
+        """Notch gain at arbitrary frequencies (for zoomed displays)."""
+        return self.notch.response_at(fu, fv)
+
     @property
     def restores_clipping(self) -> bool:
         """Whether clipped pixels are restored."""

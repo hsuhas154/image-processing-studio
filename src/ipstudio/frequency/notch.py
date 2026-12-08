@@ -164,17 +164,23 @@ class NotchFilter:
             min(self.radius, float(np.hypot(fu, fv)) / DC_CLEARANCE) for fu, fv in self.centers
         )
 
-    def transfer(self, shape: tuple[int, int], *, half: bool = False) -> np.ndarray:
-        """Transfer function on the unshifted FFT grid (``half``: real-FFT grid)."""
-        fu, fv = frequency_grid(shape, half=half)
-        h = np.ones((fu.shape[0], fv.shape[1]))
+    def response_at(self, fu: np.ndarray, fv: np.ndarray) -> np.ndarray:
+        """Evaluate ``H`` at frequencies ``(fu, fv)`` in cycles per pixel (broadcastable arrays).
+
+        Unlike :meth:`transfer` the frequencies need not lie on an FFT grid, so a display can
+        zoom in on notches close to DC.
+        """
+        fu, fv = np.asarray(fu, dtype=np.float64), np.asarray(fv, dtype=np.float64)
+        h = np.ones(np.broadcast_shapes(fu.shape, fv.shape))
         for (cu, cv), radius in zip(self.centers, self.radii(), strict=True):
             local = FilterSpec("highpass", self.family, radius, self.order)
             for su, sv in ((cu, cv), (-cu, -cv)):
-                du = _wrap(fu - su)
-                dv = _wrap(fv - sv)
-                h *= local.response(np.hypot(du, dv))
+                h *= local.response(np.hypot(_wrap(fu - su), _wrap(fv - sv)))
         return h if self.kind == "reject" else 1.0 - h
+
+    def transfer(self, shape: tuple[int, int], *, half: bool = False) -> np.ndarray:
+        """Transfer function on the unshifted FFT grid (``half``: real-FFT grid)."""
+        return self.response_at(*frequency_grid(shape, half=half))
 
     def reach(self, tolerance: float = 1e-3, max_reach: int = 1024) -> int:
         """Return the padding and halo width, from the kernel of the notch-pass part.

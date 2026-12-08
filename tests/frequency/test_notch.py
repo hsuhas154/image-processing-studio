@@ -191,3 +191,20 @@ def test_notch_radius_is_capped_clear_of_dc():
     assert near.reach() >= NotchFilter(((0.0, 0.25),), radius=0.02).reach()
     with pytest.raises(ValueError, match="DC"):
         NotchFilter(((0.0, 0.0),), radius=0.01)
+
+
+def test_response_at_matches_the_fft_grid_and_zooms():
+    from ipstudio.frequency.fft_engine import frequency_grid
+    from ipstudio.visualization.spectra import gain_panel
+
+    notch = NotchFilter(((0.0174, 0.0), (0.0, 0.0521), (0.0348, -0.0521)), radius=0.005)
+    np.testing.assert_allclose(
+        notch.response_at(*frequency_grid((96, 128))), notch.transfer((96, 128)), atol=1e-15
+    )
+    panel = gain_panel(notch.transfer, evaluate=notch.response_at, extent=0.1, size=200)
+    # +-0.1 over 200 samples: 0.001 per sample, DC at index 100. The nearest sample lies up to
+    # half a sample from each notch centre, where a notch of radius 0.0044 still passes < 1%.
+    assert panel[100, 100] > 0.999  # the mean is untouched
+    assert panel[100 + round(0.0174 / 0.001), 100] < 0.01  # notch at (0.0174, 0)
+    assert panel[100, 100 + round(0.0521 / 0.001)] < 0.01  # notch at (0, 0.0521)
+    assert panel[100 - round(0.0174 / 0.001), 100] < 0.01  # and its mirror

@@ -531,7 +531,7 @@ def _show_panels(
         ""
         if extent == 0.5
         else f" The transfer function is zoomed to ±{extent:g} cycles per pixel to show the "
-        "cutoff; the spectra show the full range."
+        "filter's detail; the spectra show the full range."
     )
     st.caption(
         f"Spectra: {how}. Both axes run from -0.5 to 0.5 cycles per pixel at the same "
@@ -657,15 +657,31 @@ def _equalization(output: RunOutput, nodata) -> EqualizationMap:
 
 
 def _transfer_gains(operation: FrequencyOperation) -> tuple[np.ndarray, float]:
-    """Return the transfer panel's true gains and half-width, zoomed for radial filters."""
+    """Return the transfer panel's true gains and half-width, zoomed where that helps.
+
+    Radial filters zoom to show their cutoff; notch filters zoom to cover their outermost
+    notch with a margin. The Laplacian spans the whole spectrum.
+    """
+    if isinstance(operation, (NotchFilter, InterferenceRemoval)):
+        outermost = max(
+            float(np.hypot(fu, fv)) + r
+            for (fu, fv), r in zip(operation.centers, _notch_radii(operation), strict=True)
+        )
+        extent = zoom_extent(outermost, margin=1.3)
+        return gain_panel(operation.transfer, evaluate=operation.response_at, extent=extent), extent
     if isinstance(operation, FilterSpec):
         radius = operation.cutoff + (operation.width if operation.is_band else 0.0)
     elif isinstance(operation, EmphasisFilter):
         radius = operation.cutoff
-    else:  # notch positions and the Laplacian span the whole spectrum
+    else:
         return gain_panel(operation.transfer), 0.5
     extent = zoom_extent(radius)
     return gain_panel(operation.transfer, operation.response, extent=extent), extent
+
+
+def _notch_radii(operation: NotchFilter | InterferenceRemoval) -> tuple[float, ...]:
+    notch = operation if isinstance(operation, NotchFilter) else operation.notch
+    return notch.radii()
 
 
 def _difference_image(diff: np.ndarray) -> np.ndarray:
