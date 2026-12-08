@@ -226,3 +226,61 @@ def test_frequency_page_removes_periodic_noise_end_to_end():
         "Notch filter"
     ).run()
     assert not app.exception, app.exception
+
+
+def _striped_upload():
+    import numpy as np
+
+    from ipstudio.app.components import ImageSource
+    from ipstudio.core.types import Raster
+
+    rng = np.random.default_rng(3)
+    data = np.clip(rng.normal(120, 35, (300, 360)), 0, 255).astype(np.uint8)
+    return ImageSource("synthetic", Raster(data, ("gray",), source_dtype="uint8"))
+
+
+def test_spatial_page_runs_every_operation():
+    def page():
+        from ipstudio.app.views import spatial_domain
+        from tests.app.test_app_smoke import _striped_upload
+
+        spatial_domain.select_image_source = _striped_upload
+        spatial_domain.render()
+
+    app = AppTest.from_function(page, default_timeout=180).run()
+    assert not app.exception, app.exception
+    from ipstudio.app.views.spatial_domain import FILTERS, INTENSITY
+
+    for name in INTENSITY:
+        next(s for s in app.sidebar.selectbox if s.label == "Type").select(name).run()
+        assert not app.exception, (name, app.exception)
+    next(r for r in app.sidebar.radio if r.label == "Group").set_value("Filters").run()
+    for name in FILTERS:
+        next(s for s in app.sidebar.selectbox if s.label == "Type").select(name).run()
+        assert not app.exception, (name, app.exception)
+        if name in ("Gaussian", "High-boost"):
+            labels = [m.label for m in app.metric]
+            assert "Frequency equivalent D0" in labels and "Spatial vs frequency" in labels
+
+
+def test_spatial_page_histogram_matching_on_a_tile_pair():
+    def page():
+        import numpy as np
+
+        from ipstudio.app.components import ImageSource
+        from ipstudio.app.views import spatial_domain
+        from ipstudio.core.types import Raster
+        from ipstudio.io.tiling import TilePair
+
+        rng = np.random.default_rng(5)
+        pan = Raster(rng.integers(100, 900, (256, 256)).astype(np.uint16), ("pan",))
+        ms = Raster(rng.integers(50, 400, (64, 64, 2)).astype(np.uint16), ("red", "nir"))
+        pair = TilePair(pan, ms, 4, (0, 0, 64, 64), (0, 0, 256, 256), (0.0, 0.0), "synthetic")
+        spatial_domain.select_image_source = lambda: ImageSource("pair", tile_pair=pair)
+        spatial_domain.render()
+
+    app = AppTest.from_function(page, default_timeout=180).run()
+    assert not app.exception, app.exception
+    next(s for s in app.sidebar.selectbox if s.label == "Type").select("Histogram matching").run()
+    assert not app.exception, app.exception
+    assert any("Histogram matching to MS red" in c.value for c in app.caption)

@@ -12,7 +12,6 @@ of large images are averaged over tiles (Welch) and labelled as such.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -20,10 +19,16 @@ import pandas as pd
 import streamlit as st
 
 from ipstudio.app.components import detail_view, select_image_source
-from ipstudio.app.runs import RunOutput, result_equalization, run_operation, save_output
+from ipstudio.app.processing import (
+    Selection,
+    choose_component,
+    difference_image,
+    run,
+    show_downloads,
+)
+from ipstudio.app.runs import RunOutput, result_equalization
 from ipstudio.core.paths import CONFIG_DIR
-from ipstudio.core.planning import MemoryPolicy, load_memory_policy
-from ipstudio.core.types import Raster
+from ipstudio.core.planning import load_memory_policy
 from ipstudio.frequency.fft_engine import analysis_amplitude
 from ipstudio.frequency.frequency_filters import FilterSpec, smooth_part_reach
 from ipstudio.frequency.highboost import EmphasisFilter, LaplacianSharpening
@@ -36,15 +41,12 @@ from ipstudio.frequency.presets import (
     to_block_operation,
 )
 from ipstudio.io.color import LUMA_WEIGHTS
-from ipstudio.io.image_io import encode_image
-from ipstudio.io.tiling import TilePair
 from ipstudio.spatial.histogram import IntensityMap
 from ipstudio.visualization.display import (
     finest_visible_period,
     fit_for_display,
     linear_stretch,
     percentile_limits,
-    to_uint8,
 )
 from ipstudio.visualization.spectra import (
     gain_panel,
@@ -78,14 +80,6 @@ WELCH_TILE = 1024
 FREQUENCY_FORMAT = "%.3f"
 
 
-@dataclass(frozen=True)
-class Selection:
-    """The image to process and a key identifying it."""
-
-    key: str
-    raster: Raster
-
-
 def render() -> None:
     """Draw the Frequency Domain page."""
     st.title("Frequency Domain")
@@ -96,7 +90,7 @@ def render() -> None:
         st.info("Choose a satellite tile pair or upload an image in the sidebar.")
         return
     selection = (
-        _choose_component(source.tile_pair, source.label)
+        choose_component(source.tile_pair, source.label)
         if source.tile_pair is not None
         else Selection(source.label, source.image)
     )
@@ -121,7 +115,7 @@ def render() -> None:
         pad=None if pad_by_reach else 0,
     )
     signature = f"{selection.key}|{operation!r}|{representation}|pad={block_op.halo}"
-    output = _run(signature, selection.raster, block_op, policy, settings.display_max_side)
+    output = run(signature, selection.raster, block_op, policy, settings.display_max_side)
     if output.plan.strategy == "blocked" and not pad_by_reach:
         st.warning(
             "This image is processed in blocks, which always need padding; "
@@ -131,7 +125,7 @@ def render() -> None:
             operation, representation=representation, tolerance=settings.tolerance
         )
         signature = f"{selection.key}|{operation!r}|{representation}|pad={block_op.halo}"
-        output = _run(signature, selection.raster, block_op, policy, settings.display_max_side)
+        output = run(signature, selection.raster, block_op, policy, settings.display_max_side)
 
     _show_summary(image, operation, reach, settings, output)
     show_result = _show_panels(
@@ -143,19 +137,7 @@ def render() -> None:
         padded=block_op.halo > 0,
         nodata=selection.raster.nodata,
     )
-    _show_downloads(selection, output, signature, show_result)
-
-
-def _choose_component(pair: TilePair, label: str) -> Selection:
-    """Let the user pick PAN, one MS band or an MS composite from a tile pair."""
-    options = {"PAN": pair.pan}
-    ms = pair.ms
-    for name in ms.band_names:
-        options[f"MS band: {name}"] = ms.select([name])
-    if {"red", "green", "blue"} <= set(ms.band_names):
-        options["MS true colour (red, green, blue)"] = ms.select(["red", "green", "blue"])
-    choice = st.sidebar.selectbox("Component", list(options))
-    return Selection(f"{label}|{choice}", options[choice])
+    show_downloads(selection, output, signature, show_result, file_stem="filtered")
 
 
 def _sidebar_controls(
@@ -217,26 +199,6 @@ def _sidebar_controls(
     k1 = sb.slider("k1 (kept low frequencies)", 0.0, 2.0, 0.5, 0.05)
     k2 = sb.slider("k2 (high-frequency gain)", 0.0, 5.0, 2.0, 0.1)
     return EmphasisFilter(family, cutoff, k1, k2, order), representation
-
-
-@st.cache_resource(max_entries=1, show_spinner="Filtering...")
-def _run_cached(
-    signature: str, _raster: Raster, _operation, _policy: MemoryPolicy, max_side: int
-) -> RunOutput:
-    # One cached output at a time: a whole-image result can be large, and caching more would
-    # hold memory the planner has not budgeted for. The signature lists every parameter.
-    return run_operation(_raster, _operation, _policy, signature=signature, max_side=max_side)
-
-
-def _run(
-    signature: str, raster: Raster, operation, policy: MemoryPolicy, max_side: int
-) -> RunOutput:
-    # Release the previous output before computing a new one, so two full-size results are
-    # never alive at the same time.
-    if st.session_state.get("frequency_signature") != signature:
-        _run_cached.clear()
-        st.session_state["frequency_signature"] = signature
-    return _run_cached(signature, raster, operation, policy, max_side)
 
 
 def _analysis_band_fn(image: np.ndarray, representation: str):
@@ -498,7 +460,7 @@ def _show_panels(
             (
                 "image",
                 "Change: result - original (mid-grey = 0)",
-                _difference_image(output.preview - original),
+                difference_image(output.preview - original),
             ),
         ],
     ]
@@ -647,7 +609,7 @@ def _result_display(output: RunOutput, nodata, lo: np.ndarray, hi: np.ndarray):
 
 def _equalization(output: RunOutput, nodata) -> IntensityMap:
     """Equalization mapping of the current result, computed once per result."""
-    signature = st.session_state.get("frequency_signature")
+    signature = st.session_state.get("run_signature")
     cached = st.session_state.get("frequency_equalization")
     if cached is None or cached[0] != signature:
         with st.spinner("Building the equalization mapping from the full-resolution result..."):
@@ -682,38 +644,3 @@ def _transfer_gains(operation: FrequencyOperation) -> tuple[np.ndarray, float]:
 def _notch_radii(operation: NotchFilter | InterferenceRemoval) -> tuple[float, ...]:
     notch = operation if isinstance(operation, NotchFilter) else operation.notch
     return notch.radii()
-
-
-def _difference_image(diff: np.ndarray) -> np.ndarray:
-    scale = float(np.percentile(np.abs(diff), 99)) or 1.0
-    return np.clip(0.5 + 0.5 * diff / scale, 0.0, 1.0)
-
-
-def _show_downloads(
-    selection: Selection,
-    output: RunOutput,
-    signature: str,
-    show_result: Callable[[np.ndarray], np.ndarray],
-) -> None:
-    """Offer the preview as shown (PNG) and the unaltered full-resolution values (GeoTIFF)."""
-    st.subheader("Save output")
-    preview = to_uint8(show_result(output.preview))
-    if preview.ndim == 3 and preview.shape[2] not in (1, 3):
-        preview = preview[:, :, :3]
-    cols = st.columns(2)
-    cols[0].download_button(
-        "Preview image (PNG)",
-        encode_image(preview, ".png"),
-        file_name="filtered_preview.png",
-        mime="image/png",
-    )
-    if cols[1].button("Save full-resolution values (GeoTIFF, float32)"):
-        path = save_output(output, selection.raster, signature)
-        size_mb = path.stat().st_size / 1e6
-        st.success(f"Saved to {path} ({size_mb:.0f} MB).")
-        if size_mb <= 500:
-            st.download_button(
-                "Download GeoTIFF", data=path.read_bytes, file_name=path.name, mime="image/tiff"
-            )
-        else:
-            st.caption("Large file: open it from the path above (for example in QGIS).")
