@@ -327,3 +327,13 @@ def test_spatial_page_does_not_match_a_band_to_itself():
     reference = next(s for s in app.sidebar.selectbox if s.label == "Reference MS band")
     assert list(reference.options) == ["nir"]
     assert any("Histogram matching to MS nir" in c.value for c in app.caption)
+
+
+def test_change_scale_caption_reads_plainly():
+    from ipstudio.app.components import change_scale_text
+
+    assert change_scale_text(0.0) == "no change"
+    assert change_scale_text(1340.4) == "black and white = ±1,340"
+    assert change_scale_text(23456.0) == "black and white = ±23,456"
+    assert change_scale_text(0.186) == "black and white = ±0.186"
+    assert change_scale_text(12.345) == "black and white = ±12.3"

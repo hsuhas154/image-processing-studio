@@ -33,6 +33,7 @@ from ipstudio.visualization.display import (
 __all__ = [
     "ImageSource",
     "band_statistics",
+    "change_scale_text",
     "crop_change",
     "detail_view",
     "image_grid",
@@ -224,6 +225,14 @@ def pixel_exact_row(panels: Sequence[tuple[str, np.ndarray]]) -> str:
     return f'<div style="display:flex; flex-wrap:wrap; gap:1rem">{"".join(figures)}</div>'
 
 
+def change_scale_text(scale: float) -> str:
+    """Caption text for the change panel's full scale: plain numbers, ``"no change"`` at 0."""
+    if scale == 0:
+        return "no change"
+    value = f"{scale:,.0f}" if scale >= 100 else f"{scale:.3g}"
+    return f"black and white = ±{value}"
+
+
 def crop_change(
     result: np.ndarray,
     crop: np.ndarray,
@@ -320,7 +329,7 @@ def detail_view(
                 ("Original, 1:1", linear_stretch(crop, lo, hi)),
                 (f"Result, 1:1 ({result_label})", shown_result),
                 (
-                    f"Change, 1:1 ({change_label}; black and white = ±{scale:.3g})",
+                    f"Change, 1:1 ({change_label}; {change_scale_text(scale)})",
                     change,
                 ),
                 ("Where the crop is", boxed),
