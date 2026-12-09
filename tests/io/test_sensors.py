@@ -87,7 +87,9 @@ def test_mtf_values_are_sourced_and_flag_restored_products():
     assert sensors["spot6_7"].mtf.restored and sensors["pleiades_neo"].mtf.restored
     assert not sensors["sentinel2_l1c"].mtf.restored
     assert not sensors["pleiades_neo"].mtf.measured  # requirements only
-    assert sensors["landsat8_9_oli"].mtf.pan is None  # not published
+    landsat = sensors["landsat8_9_oli"].mtf  # measured here; spectral mismatch reads low
+    assert landsat.pan == 0.26 and landsat.lower_bound and landsat.ms is None
+    assert sensors["landsat7_etm"].mtf.pan is None  # not published, not measured
 
 
 def test_mtf_rules():

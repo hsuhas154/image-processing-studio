@@ -156,6 +156,8 @@ class SensorMtf:
         values describe the raw instrument, and compensating them again would over-sharpen.
     measured : bool
         False when the values are only requirements (lower bounds), not measurements.
+    lower_bound : bool
+        True when a measurement is known to read low (the true MTF is probably higher).
     source : str
         Where the values come from.
     """
@@ -166,6 +168,7 @@ class SensorMtf:
     native_ms_sampling_m: float | None = None
     restored: bool = False
     measured: bool = True
+    lower_bound: bool = False
     source: str = ""
 
     def __post_init__(self) -> None:
