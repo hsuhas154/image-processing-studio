@@ -3,7 +3,14 @@ from pathlib import Path
 import pytest
 
 from ipstudio.core.config import ConfigError
-from ipstudio.io.sensors import BandFile, PanSynthesis, SensorSpec, find_band_file, load_sensors
+from ipstudio.io.sensors import (
+    BandFile,
+    PanSynthesis,
+    SensorMtf,
+    SensorSpec,
+    find_band_file,
+    load_sensors,
+)
 
 CONFIG = Path(__file__).resolve().parents[2] / "configs" / "sensors.yaml"
 
@@ -68,3 +75,33 @@ def test_spec_rules():
         BandFile("x", ["red"], ids=["1", "2"])
     with pytest.raises(ConfigError, match="weights"):
         PanSynthesis([BandFile("x", ["red", "nir"])], weights=[1.0])
+
+
+def test_mtf_values_are_sourced_and_flag_restored_products():
+    sensors = load_sensors(CONFIG)
+    for name, spec in sensors.items():
+        assert spec.mtf.source, name  # every entry says where its values come from
+        if spec.mtf.ms is not None:
+            assert len(spec.mtf.ms) == len(spec.ms_band_names), name
+    # Airbus products are deconvolved on the ground; Landsat and Sentinel-2 are not.
+    assert sensors["spot6_7"].mtf.restored and sensors["pleiades_neo"].mtf.restored
+    assert not sensors["sentinel2_l1c"].mtf.restored
+    assert not sensors["pleiades_neo"].mtf.measured  # requirements only
+    assert sensors["landsat8_9_oli"].mtf.pan is None  # not published
+
+
+def test_mtf_rules():
+    with pytest.raises(ConfigError, match="0, 1"):
+        SensorMtf(pan=1.2)
+    with pytest.raises(ConfigError, match="one value per MS band"):
+        SensorSpec(
+            description="d",
+            pan=BandFile("p", ["pan"]),
+            ms=[BandFile("m", ["red", "green", "blue", "nir"])],
+            ratio=4,
+            pan_resolution_m=1.0,
+            ms_resolution_m=4.0,
+            true_color=("red", "green", "blue"),
+            false_color=("nir", "red", "green"),
+            mtf=SensorMtf(pan=0.2, ms=[0.3, 0.3]),
+        )

@@ -27,6 +27,18 @@ sensors:
     nodata: 0.0
     true_color: [red, green, blue]
     false_color: [nir, red, green]
+    # MTF at Nyquist of the raw instrument (SPOT 6 & 7 Imagery User Guide, Appendix B, Table B,
+    # measured Dec 2012): PAN 0.16 / 0.15 (X / Y), MS blue 0.30 / 0.25; green, red and NIR give
+    # the same 0.30 / 0.25 from their IQF / SNR. Values refer to the 2 m / 8 m detector sampling.
+    # Delivered products are restored on the ground (denoising and deconvolution, PAN target
+    # MTF 0.39), so they must not be MTF-compensated again.
+    mtf:
+      pan: 0.155
+      ms: [0.275, 0.275, 0.275, 0.275]
+      native_pan_sampling_m: 2.0
+      native_ms_sampling_m: 8.0
+      restored: true
+      source: "SPOT 6 & 7 Imagery User Guide (Astrium, 2013), Appendix B, Table B"
 
   # Airbus Pleiades Neo 3/4. MS is split into an RGB file and an NED file (NIR, red edge,
   # deep blue). Values are reflectance x 10000.
@@ -49,6 +61,15 @@ sensors:
     nodata: 0.0
     true_color: [red, green, blue]
     false_color: [nir, red, green]
+    # Only requirements are published (Airbus, Pleiades Neo image quality indicators, VH-RODA
+    # 2021): PAN > 0.06 at Nyquist with dynamic effects, > 0.15 on restored products; MS > 0.15.
+    # Delivered products are restored (deconvolved) on the ground.
+    mtf:
+      pan: 0.06
+      ms: [0.15, 0.15, 0.15, 0.15, 0.15, 0.15]
+      restored: true
+      measured: false
+      source: "Airbus, Pleiades Neo image quality indicators and products (VH-RODA 2021): requirements"
 
   # Landsat 8 / Landsat 9 OLI, Collection 2 Level-1 (Level-2 products have no PAN band).
   # One GeoTIFF per band; band 8 is the 15 m PAN (503-676 nm, it does not cover the NIR).
@@ -73,6 +94,11 @@ sensors:
     nodata: 0.0
     true_color: [red, green, blue]
     false_color: [nir, red, green]
+    # No published on-orbit MTF at Nyquist found for OLI (USGS measures it with bridge targets
+    # but reports edge response). Products are not deconvolved. Values to be measured.
+    mtf:
+      restored: false
+      source: "not published; to be estimated from the imagery"
 
   # Landsat 7 ETM+, Collection 2 Level-1. PAN (band 8) spans 520-900 nm, including the NIR.
   # Scenes after 2003-05-31 have scan-line-corrector gaps (stored as nodata).
@@ -96,6 +122,9 @@ sensors:
     nodata: 0.0
     true_color: [red, green, blue]
     false_color: [nir, red, green]
+    mtf:
+      restored: false
+      source: "not published; to be estimated from the imagery"
 
   # Sentinel-2 MSI Level-1C (SAFE folder). No PAN band: the 10 m bands form a synthetic PAN
   # and the 20 m bands are the ones to sharpen. Composites are drawn from the 10 m bands.
@@ -121,6 +150,15 @@ sensors:
     nodata: 0.0
     true_color: [red, green, blue]
     false_color: [nir, red, green]
+    # In-flight mean MTF at Nyquist, 2021, Sentinel-2B (the La Crau scene is S2B): 10 m bands
+    # 0.27 (synthetic PAN), B05 to B8A 0.31, B11 and B12 0.20. Sentinel-2A: 0.21, 0.27, 0.19.
+    # Source: Copernicus Optical MPC, Sentinel-2 L1C MSI Data Quality Report, December 2022.
+    # L1C and L2A products are not deconvolved.
+    mtf:
+      pan: 0.27
+      ms: [0.31, 0.31, 0.31, 0.31, 0.20, 0.20]
+      restored: false
+      source: "Sentinel-2 L1C MSI Data Quality Report (OMPC, Dec 2022), S2B in-flight 2021"
 
   # Sentinel-2 MSI Level-2A (SAFE folder, bottom-of-atmosphere reflectance).
   sentinel2_l2a:
@@ -145,6 +183,15 @@ sensors:
     nodata: 0.0
     true_color: [red, green, blue]
     false_color: [nir, red, green]
+    # In-flight mean MTF at Nyquist, 2021, Sentinel-2B (the La Crau scene is S2B): 10 m bands
+    # 0.27 (synthetic PAN), B05 to B8A 0.31, B11 and B12 0.20. Sentinel-2A: 0.21, 0.27, 0.19.
+    # Source: Copernicus Optical MPC, Sentinel-2 L1C MSI Data Quality Report, December 2022.
+    # L1C and L2A products are not deconvolved.
+    mtf:
+      pan: 0.27
+      ms: [0.31, 0.31, 0.31, 0.31, 0.20, 0.20]
+      restored: false
+      source: "Sentinel-2 L1C MSI Data Quality Report (OMPC, Dec 2022), S2B in-flight 2021"
 
 # Template for any other PAN + MS product delivered as GeoTIFF or JP2 files
 # (for example WorldView, GeoEye, Pleiades 1A/1B, Gaofen, Cartosat). Copy it under `sensors:`,
@@ -162,3 +209,4 @@ sensors:
 #    nodata: 0.0
 #    true_color: [red, green, blue]
 #    false_color: [nir, red, green]
+#    mtf: {pan: 0.15, ms: [0.3, 0.3, 0.3, 0.3], restored: false, source: "where from"}

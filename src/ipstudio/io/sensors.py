@@ -27,6 +27,7 @@ __all__ = [
     "BandFile",
     "PanSynthesis",
     "Radiometry",
+    "SensorMtf",
     "SensorSpec",
     "find_band_file",
     "load_sensors",
@@ -138,6 +139,42 @@ class Radiometry:
 
 
 @dataclass(frozen=True)
+class SensorMtf:
+    """The sensor's MTF at the Nyquist frequency of its native sampling, as published.
+
+    Attributes
+    ----------
+    pan : float, optional
+        High-resolution component (native PAN, or the bands averaged into a synthetic PAN).
+    ms : list of float, optional
+        One value per MS band, in the order of the MS files.
+    native_pan_sampling_m, native_ms_sampling_m : float, optional
+        Detector sampling the values refer to, when products are resampled to another pixel
+        size (SPOT 6/7: 2 m and 8 m, delivered at 1.5 m and 6 m). ``None``: the product's own.
+    restored : bool
+        True when delivered products are already deconvolved on the ground (Airbus): the
+        values describe the raw instrument, and compensating them again would over-sharpen.
+    measured : bool
+        False when the values are only requirements (lower bounds), not measurements.
+    source : str
+        Where the values come from.
+    """
+
+    pan: float | None = None
+    ms: list[float] | None = None
+    native_pan_sampling_m: float | None = None
+    native_ms_sampling_m: float | None = None
+    restored: bool = False
+    measured: bool = True
+    source: str = ""
+
+    def __post_init__(self) -> None:
+        for value in [self.pan, *(self.ms or [])]:
+            if value is not None and not 0.0 < value < 1.0:
+                raise ConfigError(f"MTF values must be in (0, 1); got {value}.")
+
+
+@dataclass(frozen=True)
 class SensorSpec:
     """Static description of a sensor product with a high- and a low-resolution component."""
 
@@ -152,6 +189,7 @@ class SensorSpec:
     pan_synthesis: PanSynthesis | None = None
     radiometry: Radiometry = field(default_factory=Radiometry)
     nodata: float | None = None
+    mtf: SensorMtf = field(default_factory=SensorMtf)
 
     def __post_init__(self) -> None:
         if (self.pan is None) == (self.pan_synthesis is None):
@@ -169,6 +207,10 @@ class SensorSpec:
                     f"Composite {list(composite)} must use only MS bands {names} or only "
                     f"high-resolution bands {self.high_res_band_names}."
                 )
+        if self.mtf.ms is not None and len(self.mtf.ms) != len(names):
+            raise ConfigError(
+                f"mtf.ms needs one value per MS band ({len(names)}); got {len(self.mtf.ms)}."
+            )
         if self.ratio < 2:
             raise ConfigError(f"ratio must be an integer >= 2; got {self.ratio}.")
         if abs(self.ms_resolution_m / self.pan_resolution_m - self.ratio) > 1e-6:
