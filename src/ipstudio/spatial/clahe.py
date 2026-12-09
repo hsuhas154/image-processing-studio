@@ -19,6 +19,13 @@ bins. The slope of each tile's mapping, and so the contrast gain, is then at mos
 The clipping and redistribution follow the reference algorithm used by OpenCV, which the tests
 compare against.
 
+The histograms are taken over a value range quantized into ``bins`` bins: ``[0, 256)`` for 8-bit
+data, as in OpenCV, and otherwise the range between the ``tails`` and ``100 - tails``
+percentiles (0.5 and 99.5 by default), with values beyond it counted in the end bins. Satellite
+data often hold a few saturated or specular pixels far above the rest; spanning the bins from
+the minimum to the maximum would leave the bulk of the pixels in a few bins, and the clipped
+excess, spread over all bins, would push the output towards black.
+
 Tiles are defined in pixels and anchored at the image origin, so a block of a large raster and
 the whole raster get the same tiles. The tile histograms are accumulated in one streaming
 pass; the mapping is then applied block by block (it is a per-pixel lookup, no halo).
@@ -41,6 +48,7 @@ from ipstudio.core.blocks import (
     block_grid,
     run_blocks,
 )
+from ipstudio.spatial.histogram import ValueRange, build_histogram
 
 __all__ = ["ClaheMapping", "build_clahe", "clahe", "clahe_operation"]
 
@@ -134,6 +142,7 @@ def build_clahe(
     clip_limit: float = 2.0,
     bins: int | None = None,
     value_range: tuple[float, float] | None = None,
+    tails: float = 0.5,
     band: int = 0,
     nodata: float | None = None,
     block: int = 1024,
@@ -152,8 +161,12 @@ def build_clahe(
     bins : int, optional
         Number of bins: 256 for 8-bit data, 1024 otherwise.
     value_range : tuple of float, optional
-        ``(low, high)`` quantized into the bins; by default ``[0, 256)`` for 8-bit data and the
-        image's minimum and maximum otherwise (one extra pass).
+        ``(low, high)`` quantized into the bins (values beyond go to the end bins); by
+        default ``[0, 256)`` for 8-bit data and the ``tails`` to ``100 - tails`` percentiles
+        otherwise (two extra passes).
+    tails : float
+        Percent of the pixels at each end left outside the default range of non-8-bit data
+        (``0``: from the minimum to the maximum).
     nodata : float, optional
         Pixels equal to ``nodata`` are left out of the tile histograms.
     block : int
@@ -178,19 +191,25 @@ def build_clahe(
     if value_range is None and eight_bit:
         value_range = (0.0, 256.0)
     if value_range is None:
-        bounds = [np.inf, -np.inf]
+        if not 0.0 <= tails < 50.0:
+            raise ValueError(f"tails must be in [0, 50) percent; got {tails}.")
 
-        def extend(_block, data: np.ndarray) -> None:
-            values = band_of(data)
-            values = values[values != nodata] if nodata is not None else values
-            if values.size:
-                bounds[0] = min(bounds[0], float(values.min()))
-                bounds[1] = max(bounds[1], float(values.max()))
+        def feed(update) -> None:
+            run_blocks(
+                blocks,
+                lambda b: source.read(b.read_window),
+                lambda _b, data: update(band_of(data)),
+            )
 
-        run_blocks(blocks, lambda b: source.read(b.read_window), extend)
-        if bounds[0] > bounds[1]:
-            raise ValueError("The image has no valid pixels.")
-        low, high = bounds
+        if tails > 0:
+            histogram = build_histogram(feed, 1, dtype, nodata=nodata)
+            low, high = (float(v) for v in histogram.percentiles([tails, 100.0 - tails])[0])
+        else:
+            bounds = ValueRange(nodata)
+            feed(bounds.update)
+            if bounds.low > bounds.high:
+                raise ValueError("The image has no valid pixels.")
+            low, high = bounds.low, bounds.high
         value_range = (low, high + max(high - low, 1.0) * 1e-9)
     low, high = (float(v) for v in value_range)
     if not high > low:

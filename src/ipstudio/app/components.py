@@ -33,6 +33,7 @@ from ipstudio.visualization.display import (
 __all__ = [
     "ImageSource",
     "band_statistics",
+    "crop_change",
     "detail_view",
     "image_grid",
     "list_tile_pairs",
@@ -223,6 +224,22 @@ def pixel_exact_row(panels: Sequence[tuple[str, np.ndarray]]) -> str:
     return f'<div style="display:flex; flex-wrap:wrap; gap:1rem">{"".join(figures)}</div>'
 
 
+def crop_change(
+    result: np.ndarray,
+    crop: np.ndarray,
+    baseline: Callable[[np.ndarray], np.ndarray] | None = None,
+) -> tuple[np.ndarray, float]:
+    """Signed change ``result - baseline(crop)`` for display, and its full-scale value.
+
+    Mid-grey is no change; black and white are minus and plus the 99th percentile of the
+    change's magnitude (returned as ``scale``, 0 when nothing changed).
+    """
+    reference = baseline(crop) if baseline is not None else crop
+    change = np.asarray(result, dtype=np.float64) - reference
+    scale = float(np.percentile(np.abs(change), 99))
+    return np.clip(0.5 + 0.5 * change / (scale or 1.0), 0.0, 1.0), scale
+
+
 def detail_view(
     original: np.ndarray,
     read_result: Callable[[tuple[int, int, int, int]], np.ndarray],
@@ -230,6 +247,8 @@ def detail_view(
     key: str,
     result_display: Callable[[np.ndarray], np.ndarray] | None = None,
     result_label: str = "original's display range",
+    change_baseline: Callable[[np.ndarray], np.ndarray] | None = None,
+    change_label: str = "mid-grey = 0",
     locator_side: int = 480,
 ) -> None:
     """Compare original and result at full resolution (1:1) in a movable window.
@@ -254,6 +273,12 @@ def detail_view(
         result is much darker or brighter than the original.
     result_label : str
         How the result is displayed, for its caption.
+    change_baseline : callable, optional
+        Maps the original crop into the result's units before the two are subtracted. By
+        default they share units (filters, restoration); a display product in ``[0, 1]`` is
+        compared with the original as displayed (its percentile stretch).
+    change_label : str
+        What the change is measured against, for its caption.
     locator_side : int
         Longest side of the locator preview.
     """
@@ -281,8 +306,7 @@ def detail_view(
     shown_result = (
         result_display(result) if result_display is not None else linear_stretch(result, lo, hi)
     )
-    change = result - crop
-    scale = float(np.percentile(np.abs(change), 99)) or 1.0
+    change, scale = crop_change(result, crop, change_baseline)
 
     locator = fit_for_display(original, locator_side)
     factor = max(1, int(np.ceil(max(height, width) / locator_side)))
@@ -295,7 +319,10 @@ def detail_view(
             [
                 ("Original, 1:1", linear_stretch(crop, lo, hi)),
                 (f"Result, 1:1 ({result_label})", shown_result),
-                ("Change, 1:1 (mid-grey = 0)", np.clip(0.5 + 0.5 * change / scale, 0.0, 1.0)),
+                (
+                    f"Change, 1:1 ({change_label}; black and white = ±{scale:.3g})",
+                    change,
+                ),
                 ("Where the crop is", boxed),
             ]
         )

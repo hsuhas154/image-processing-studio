@@ -50,6 +50,7 @@ from ipstudio.core.validation import as_float_image
 __all__ = [
     "DEFAULT_FLOAT_BINS",
     "IntensityMap",
+    "ValueRange",
     "array_feed",
     "build_equalization",
     "build_histogram",
@@ -188,7 +189,7 @@ def histogram_bins(
     return (low, high + (high - low) * 1e-9), int(bins)
 
 
-class _ValueRange:
+class ValueRange:
     """Minimum and maximum over all bands of the valid pixels seen so far."""
 
     def __init__(self, nodata: float | None) -> None:
@@ -196,6 +197,7 @@ class _ValueRange:
         self.low, self.high = np.inf, -np.inf
 
     def update(self, block: np.ndarray) -> None:
+        """Widen the range to include the valid pixels of ``block``."""
         pixels = block.reshape(-1, 1 if block.ndim == 2 else block.shape[2])
         if self.nodata is not None:
             pixels = pixels[~np.all(pixels == self.nodata, axis=1)]
@@ -229,7 +231,7 @@ def build_histogram(
     bins : int
         Number of bins for floating-point data.
     """
-    bounds = _ValueRange(nodata)
+    bounds = ValueRange(nodata)
     feed(bounds.update)
     if bounds.low > bounds.high:
         raise ValueError("The image has no valid pixels.")

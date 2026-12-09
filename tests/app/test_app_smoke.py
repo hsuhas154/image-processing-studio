@@ -284,3 +284,46 @@ def test_spatial_page_histogram_matching_on_a_tile_pair():
     next(s for s in app.sidebar.selectbox if s.label == "Type").select("Histogram matching").run()
     assert not app.exception, app.exception
     assert any("Histogram matching to MS red" in c.value for c in app.caption)
+
+
+def test_change_of_a_display_product_is_measured_against_the_displayed_original():
+    import numpy as np
+
+    from ipstudio.app.components import crop_change
+    from ipstudio.spatial.enhancement import stretch
+
+    crop = np.random.default_rng(1).integers(200, 3000, (64, 64)).astype(np.float64)
+    displayed = stretch(crop, 400.0, 2500.0)  # a [0, 1] product equal to the display
+    _, raw_scale = crop_change(displayed, crop)
+    assert raw_scale > 100  # against raw values: a negative of the image, in the wrong units
+    shown, scale = crop_change(displayed, crop, lambda c: stretch(c, 400.0, 2500.0))
+    assert scale == 0.0 and np.all(shown == 0.5)  # no change, drawn as mid-grey
+    brighter, scale = crop_change(displayed + 0.1, crop, lambda c: stretch(c, 400.0, 2500.0))
+    assert np.isclose(scale, 0.1) and np.allclose(brighter, 1.0)
+
+
+def test_spatial_page_does_not_match_a_band_to_itself():
+    def page():
+        import numpy as np
+
+        from ipstudio.app.components import ImageSource
+        from ipstudio.app.views import spatial_domain
+        from ipstudio.core.types import Raster
+        from ipstudio.io.tiling import TilePair
+
+        rng = np.random.default_rng(5)
+        pan = Raster(rng.integers(100, 900, (256, 256)).astype(np.uint16), ("pan",))
+        ms = Raster(rng.integers(50, 400, (64, 64, 2)).astype(np.uint16), ("red", "nir"))
+        pair = TilePair(pan, ms, 4, (0, 0, 64, 64), (0, 0, 256, 256), (0.0, 0.0), "synthetic")
+        spatial_domain.select_image_source = lambda: ImageSource("pair", tile_pair=pair)
+        spatial_domain.render()
+
+    app = AppTest.from_function(page, default_timeout=180).run()
+    next(s for s in app.sidebar.selectbox if s.label == "Type").select("Histogram matching").run()
+    reference = next(s for s in app.sidebar.selectbox if s.label == "Reference MS band")
+    assert list(reference.options) == ["red", "nir"]  # PAN: every MS band
+    next(s for s in app.sidebar.selectbox if s.label == "Component").select("MS band: red").run()
+    assert not app.exception, app.exception
+    reference = next(s for s in app.sidebar.selectbox if s.label == "Reference MS band")
+    assert list(reference.options) == ["nir"]
+    assert any("Histogram matching to MS nir" in c.value for c in app.caption)

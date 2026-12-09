@@ -141,6 +141,11 @@ def _sidebar_controls(selection: Selection, pair: TilePair | None) -> Plan | Non
             lambda b: gamma_correct(stretch(b, lo, hi), gamma), f"{key}|gamma|{gamma}", name
         )
     if name == "Logarithm":
+        sb.caption(
+            "s = log(1 + r) / log(1 + r_max), from the image's minimum. Suited to values spanning "
+            "several orders of magnitude, such as spectra; on a scene, the brightest pixels set "
+            "the scale, so most of the image ends up in a narrow, pale band."
+        )
         floor = float(np.min(image))
         top = float(np.max(image)) - floor
         return _point(lambda b: log_transform(b - floor, top), f"{key}|log", name)
@@ -159,7 +164,8 @@ def _sidebar_controls(selection: Selection, pair: TilePair | None) -> Plan | Non
             0.5,
             help="Contrast gain allowed in each tile, as a multiple of the average count per "
             "bin. Low values keep noise in flat areas down; high values approach plain "
-            "adaptive equalization.",
+            "adaptive equalization. The histograms span the 0.5 to 99.5 percentiles (8-bit "
+            "data: 0 to 255), so a few saturated pixels cannot darken the result.",
         )
         data = np.asarray(image)
         planes = [data] if data.ndim == 2 else [data[:, :, b] for b in range(data.shape[2])]
@@ -182,7 +188,12 @@ def _matching_plan(sb, selection: Selection, pair: TilePair | None) -> Plan | No
             "pan-sharpening does before injecting PAN detail."
         )
         return None
-    reference_name = sb.selectbox("Reference MS band", list(pair.ms.band_names))
+    # A band matched to itself is unchanged, so the chosen band is not offered as reference.
+    references = [b for b in pair.ms.band_names if b != selection.ms_band]
+    if not references:
+        st.info("The MS image has no other band to match to.")
+        return None
+    reference_name = sb.selectbox("Reference MS band", references)
     robust = sb.checkbox(
         "Robust (ignore 0.5% tails)",
         value=True,
@@ -278,10 +289,15 @@ def _show_panels(image: np.ndarray, plan: Plan, output, max_side: int):
     """Original, result and change or histograms; then the full-resolution detail view."""
     original = fit_for_display(image, max_side)
     lo, hi = percentile_limits(original)
+    baseline, change_label = None, "mid-grey = 0"
     if plan.unit_output:
         show_result = _unit
         detail = _unit
         result_caption = "Result"
+        # A [0, 1] display product is compared with the original as displayed, not with its
+        # raw values (which differ in units and would make the change a negative of the image).
+        baseline = _fixed_stretch(lo, hi)
+        change_label = "against the original as displayed; mid-grey = 0"
     elif plan.spatial_filter is not None:
         show_result = _fixed_stretch(lo, hi)
         detail = None  # the crop's own range, shared with the original crop
@@ -311,6 +327,8 @@ def _show_panels(image: np.ndarray, plan: Plan, output, max_side: int):
         key="spatial_detail",
         result_display=detail,
         result_label="as shown above" if detail is not None else "original's display range",
+        change_baseline=baseline,
+        change_label=change_label,
     )
     return show_result
 

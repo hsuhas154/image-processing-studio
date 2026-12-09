@@ -28,10 +28,14 @@ __all__ = ["Selection", "choose_component", "difference_image", "run", "show_dow
 
 @dataclass(frozen=True)
 class Selection:
-    """The image to process and a key identifying it."""
+    """The image to process and a key identifying it.
+
+    ``ms_band`` names the MS band when a single band of a tile pair's MS image was chosen.
+    """
 
     key: str
     raster: Raster
+    ms_band: str | None = None
 
 
 def choose_component(pair: TilePair, label: str) -> Selection:
@@ -43,7 +47,9 @@ def choose_component(pair: TilePair, label: str) -> Selection:
     if {"red", "green", "blue"} <= set(ms.band_names):
         options["MS true colour (red, green, blue)"] = ms.select(["red", "green", "blue"])
     choice = st.sidebar.selectbox("Component", list(options))
-    return Selection(f"{label}|{choice}", options[choice])
+    prefix = "MS band: "
+    band = choice.removeprefix(prefix) if choice.startswith(prefix) else None
+    return Selection(f"{label}|{choice}", options[choice], band)
 
 
 @st.cache_resource(max_entries=1, show_spinner="Processing...")
