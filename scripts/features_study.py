@@ -15,12 +15,17 @@ component, the 100 and the 300 strongest Harris (and Shi-Tomasi) corners at leas
 ranked by strength alone, are compared with the PAN's on the same grid; repeatability is the
 share of corners with a counterpart within 1.5 pixels, averaged over both directions.
 
+``hog``: how similar is each component's local shape description to the PAN's? HOG (8 px
+cells, 3 x 3 blocks, 9 orientations) of the component and of the PAN on the same grid; the
+score is the mean cosine similarity of corresponding blocks (1: identical gradient layouts).
+
 Results go to ``experiments/results/<timestamp>_features_<study>/`` (CSV and figures).
 
 Example::
 
     python scripts/features_study.py edges
     python scripts/features_study.py corners
+    python scripts/features_study.py hog
 """
 
 from __future__ import annotations
@@ -39,6 +44,7 @@ from scipy import ndimage as ndi
 
 from ipstudio.features.corners import harris, shi_tomasi
 from ipstudio.features.edges import canny
+from ipstudio.features.hog import hog
 from ipstudio.io.samples import available_tiles, load_tile_pair
 from ipstudio.io.tiling import TilePair
 from ipstudio.visualization.plots import label_collisions
@@ -50,7 +56,7 @@ TRUE_COLOUR = ("red", "green", "blue")
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("study", choices=["edges", "corners"])
+    parser.add_argument("study", choices=["edges", "corners", "hog"])
     parser.add_argument("--out", type=Path, default=REPO_ROOT / "experiments" / "results")
     return parser.parse_args()
 
@@ -293,13 +299,40 @@ def _corner_figure(examples, out: Path) -> None:
     plt.close(fig)
 
 
+def hog_similarity(a: np.ndarray, b: np.ndarray) -> float:
+    """Mean cosine similarity of corresponding HOG blocks of two images on one grid."""
+    h, w = min(a.shape[0], b.shape[0]), min(a.shape[1], b.shape[1])
+    blocks_a = hog(a[:h, :w], feature_vector=False)
+    blocks_b = hog(b[:h, :w], feature_vector=False)
+    va = blocks_a.reshape(blocks_a.shape[0] * blocks_a.shape[1], -1)
+    vb = blocks_b.reshape(blocks_b.shape[0] * blocks_b.shape[1], -1)
+    cosine = (va * vb).sum(axis=1) / (np.linalg.norm(va, axis=1) * np.linalg.norm(vb, axis=1))
+    return float(np.mean(cosine))
+
+
+def hog_study(out: Path) -> None:
+    rows = []
+    for folder, name in available_tiles():
+        pair = load_tile_pair(folder, name)
+        pan = np.asarray(pair.pan.data, dtype=np.float64)
+        for component, image, factor in components(pair):
+            score = hog_similarity(image, reduce(pan, factor))
+            rows.append({"sensor": folder.name, "component": component, "similarity": score})
+    out.mkdir(parents=True, exist_ok=True)
+    with (out / "hog.csv").open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    print(f"{'sensor':16s} {'component':36s} {'HOG similarity':>14s}")
+    for r in rows:
+        print(f"{r['sensor']:16s} {r['component']:36s} {r['similarity']:14.3f}")
+    print(f"\nresults in {out}")
+
+
 def main() -> None:
     args = parse_args()
     out = args.out / f"{datetime.now():%Y%m%d_%H%M%S}_features_{args.study}"
-    if args.study == "edges":
-        edge_study(out)
-    else:
-        corner_study(out)
+    {"edges": edge_study, "corners": corner_study, "hog": hog_study}[args.study](out)
 
 
 if __name__ == "__main__":
