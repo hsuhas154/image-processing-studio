@@ -337,3 +337,108 @@ def test_change_scale_caption_reads_plainly():
     assert change_scale_text(23456.0) == "black and white = ±23,456"
     assert change_scale_text(0.186) == "black and white = ±0.186"
     assert change_scale_text(12.345) == "black and white = ±12.3"
+
+
+def _textured_upload():
+    import numpy as np
+
+    from ipstudio.app.components import ImageSource
+    from ipstudio.core.types import Raster
+    from ipstudio.spatial.filters import gaussian_blur
+
+    rng = np.random.default_rng(4)
+    texture = (
+        gaussian_blur(rng.normal(size=(300, 360)), 1.5) * 25
+        + gaussian_blur(rng.normal(size=(300, 360)), 8.0) * 300
+    )
+    data = np.clip(1000 + texture, 0, 4095).astype(np.uint16)
+    return ImageSource("textured", Raster(data, ("pan",), source_dtype="uint16"))
+
+
+def _textured_pair(sensor):
+    import numpy as np
+
+    from ipstudio.app.components import ImageSource
+    from ipstudio.core.types import Raster
+    from ipstudio.io.tiling import TilePair
+    from ipstudio.spatial.filters import gaussian_blur
+
+    rng = np.random.default_rng(6)
+    pan = 1000 + gaussian_blur(rng.normal(size=(256, 256)), 1.2) * 40
+    ms = 800 + gaussian_blur(rng.normal(size=(64, 64, 4)), 1.0) * 30
+    pair = TilePair(
+        Raster(pan.astype(np.uint16), ("pan",)),
+        Raster(ms.astype(np.uint16), ("red", "green", "blue", "nir")),
+        4,
+        (0, 0, 64, 64),
+        (0, 0, 256, 256),
+        (0.0, 0.0),
+        sensor,
+    )
+    return ImageSource(f"{sensor}/tile", tile_pair=pair)
+
+
+def test_restoration_page_simulates_every_blur_and_method():
+    def page():
+        from ipstudio.app.views import restoration
+        from tests.app.test_app_smoke import _textured_upload
+
+        restoration.select_image_source = _textured_upload
+        restoration.render()
+
+    app = AppTest.from_function(page, default_timeout=180).run()
+    assert not app.exception, app.exception
+    assert app.title[0].value == "Restoration"
+    from ipstudio.app.views.restoration import METHODS
+
+    for blur in ("Sensor (Gaussian MTF)", "Motion", "Defocus"):
+        next(r for r in app.sidebar.radio if r.label == "Blur").set_value(blur).run()
+        for method in METHODS:
+            next(s for s in app.sidebar.selectbox if s.label == "Method").select(method).run()
+            assert not app.exception, (blur, method, app.exception)
+            labels = [m.label for m in app.metric]
+            assert "PSNR" in labels and "SSIM" in labels
+
+
+def test_restoration_page_compensates_a_sensor_mtf_and_flags_restored_products():
+    def page():
+        from ipstudio.app.views import restoration
+        from tests.app.test_app_smoke import _textured_pair
+
+        restoration.select_image_source = lambda: _textured_pair("spot6_7")
+        restoration.render()
+
+    app = AppTest.from_function(page, default_timeout=180).run()
+    next(r for r in app.sidebar.radio if r.label == "Mode").set_value(
+        "Sharpen a real image (MTF compensation)"
+    ).run()
+    assert not app.exception, app.exception
+    assert any("already restored" in w.value for w in app.warning)  # SPOT 6: deconvolved
+    from ipstudio.app.views.restoration import REAL_METHODS
+
+    for method in REAL_METHODS:
+        next(s for s in app.sidebar.selectbox if s.label == "Method").select(method).run()
+        assert not app.exception, (method, app.exception)
+    next(s for s in app.sidebar.selectbox if s.label == "Component").select("MS band: nir").run()
+    assert not app.exception, app.exception
+    assert any(m.label == "MTF compensated" and m.value.startswith("0.275") for m in app.metric)
+
+
+def test_restoration_page_asks_for_an_mtf_when_the_sensor_is_unknown():
+    def page():
+        from ipstudio.app.views import restoration
+        from tests.app.test_app_smoke import _textured_pair
+
+        restoration.select_image_source = lambda: _textured_pair("unknown_sensor")
+        restoration.render()
+
+    app = AppTest.from_function(page, default_timeout=180).run()
+    next(r for r in app.sidebar.radio if r.label == "Mode").set_value(
+        "Sharpen a real image (MTF compensation)"
+    ).run()
+    assert not app.exception, app.exception
+    chooser = next(s for s in app.sidebar.selectbox if s.label == "Sensor MTF")
+    assert "Custom" in chooser.options and "sentinel2_l1c" in chooser.options
+    chooser.select("sentinel2_l1c").run()
+    assert not app.exception, app.exception
+    assert not app.warning  # Sentinel-2 products are not deconvolved

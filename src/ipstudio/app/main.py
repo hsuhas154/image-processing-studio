@@ -13,6 +13,7 @@ from ipstudio.app.views import (
     data_explorer,
     frequency_domain,
     home,
+    restoration,
     scene_browser,
     spatial_domain,
 )
@@ -32,6 +33,7 @@ def main() -> None:
         "Processing": [
             st.Page(spatial_domain.render, title="Spatial Domain", url_path="spatial"),
             st.Page(frequency_domain.render, title="Frequency Domain", url_path="frequency"),
+            st.Page(restoration.render, title="Restoration", url_path="restoration"),
         ],
     }
     st.navigation(pages).run()

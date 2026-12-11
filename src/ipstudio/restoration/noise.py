@@ -58,15 +58,23 @@ def _windowed_power(image: np.ndarray) -> np.ndarray:
 def spectral_noise_sigma(image: np.ndarray, blur: Blur) -> float:
     """Estimate the additive white noise's standard deviation for a known blur.
 
-    Where the blur leaves enough frequencies near zero (``|H| < 0.01`` on at least 2% of the
-    grid), the noise is their mean power. A mild blur, such as a sensor's own MTF, leaves none;
-    the estimate then falls back to :func:`patch_noise_sigma`.
+    Two estimates, both of which can only read high (leaked signal or leftover texture adds
+    power, never removes it), so the smaller is taken:
+
+    * spectral: the mean power of the frequencies the blur erased (``|H| < 0.01``), when they
+      cover at least 2% of the grid. Accurate for blurs that erase broad bands (Gaussian:
+      within 1 to 4%); a motion blur erases only thin lines, and a sharp scene's signal leaks
+      into them (Pleiades Neo read 3.6 for a true 2, Landsat 8 7.4);
+    * :func:`patch_noise_sigma`, which needs no blur (Pleiades Neo 2.2; Landsat 8 11.5).
+
+    A mild blur, such as a sensor's own MTF, erases nothing; only the patch estimate is used.
     """
     data = ensure_2d(np.asarray(image), "image")
+    patch = patch_noise_sigma(data)
     noise_only = np.abs(blur.otf(data.shape)) < NOISE_ONLY
-    if noise_only.mean() >= MIN_NOISE_SHARE:
-        return float(np.sqrt(_windowed_power(data)[noise_only].mean()))
-    return patch_noise_sigma(data)
+    if noise_only.mean() < MIN_NOISE_SHARE:
+        return patch
+    return min(float(np.sqrt(_windowed_power(data)[noise_only].mean())), patch)
 
 
 def patch_noise_sigma(image: np.ndarray, patch: int = 7, keep: float = 0.3) -> float:
