@@ -3,14 +3,18 @@ r"""Noise and signal spectra estimated from the degraded image itself.
 Restoration filters need two quantities nobody hands us: the noise level and the scene's power
 spectrum. Both are read from the degraded image ``g = h * f + n`` once the blur is known.
 
-**Noise** (:func:`spectral_noise_sigma`). Where the blur's OTF is almost zero (``|H| < 0.01``),
+**Noise** (:func:`spectral_noise_sigma`, :func:`patch_noise_sigma`). Where the blur's OTF is
+almost zero (``|H| < 0.01``),
 ``G = H F + N`` is practically pure noise. White noise of variance ``sigma^2`` has the same
 power at every frequency, so its mean power over those frequencies gives ``sigma``. The image is
 multiplied by a Hann window first: an image is not periodic, and the jump between its opposite
 borders would otherwise spread power over all frequencies. With the window, the noise power per
 frequency is ``sigma^2 sum(w^2)``. On SPOT 6, Pleiades Neo, Landsat 8 and Sentinel-2 tiles it
 recovers the added noise within 1 to 3% (the a trous estimate is 2 to 90 times too high there,
-since fine texture fills its finest plane).
+since fine texture fills its finest plane). A mild blur leaves no such frequencies; then the
+noise comes from the least-textured image patches (:func:`patch_noise_sigma`). Fitting signal
+and noise together as ``|H|^2 A D^(-beta) + sigma^2`` was tried and rejected: real tiles already
+carry their own sensor's roll-off, not a pure power law, and the fit traded noise for slope.
 
 **Signal** (:func:`power_law_spectrum`). The power spectra of natural scenes fall off roughly as
 a power of frequency, ``P_f(D) = A D^{-beta}`` (``beta`` near 2). Where the blur keeps most of
@@ -26,17 +30,21 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
 
 from ipstudio.core.validation import ensure_2d
 from ipstudio.frequency.fft_engine import radial_frequency
 from ipstudio.restoration.degradation import Blur
+from ipstudio.spatial.filters import gaussian_blur
 
-__all__ = ["PowerLaw", "power_law_spectrum", "spectral_noise_sigma"]
+__all__ = ["PowerLaw", "patch_noise_sigma", "power_law_spectrum", "spectral_noise_sigma"]
 
 #: OTF magnitude below which a frequency is taken as noise only.
 NOISE_ONLY = 0.01
 #: Smallest share of frequencies that must be noise-only for the estimate to be trusted.
 MIN_NOISE_SHARE = 0.02
+#: Gaussian width (pixels) of the smoothing used to rank patches by texture.
+SELECTION_SMOOTHING = 5.0
 
 
 def _windowed_power(image: np.ndarray) -> np.ndarray:
@@ -48,16 +56,51 @@ def _windowed_power(image: np.ndarray) -> np.ndarray:
 
 
 def spectral_noise_sigma(image: np.ndarray, blur: Blur) -> float:
-    """Estimate the additive white noise's standard deviation where the blur erased all signal."""
+    """Estimate the additive white noise's standard deviation for a known blur.
+
+    Where the blur leaves enough frequencies near zero (``|H| < 0.01`` on at least 2% of the
+    grid), the noise is their mean power. A mild blur, such as a sensor's own MTF, leaves none;
+    the estimate then falls back to :func:`patch_noise_sigma`.
+    """
     data = ensure_2d(np.asarray(image), "image")
-    power = _windowed_power(data)
     noise_only = np.abs(blur.otf(data.shape)) < NOISE_ONLY
-    if noise_only.mean() < MIN_NOISE_SHARE:
-        raise ValueError(
-            "The blur leaves too few frequencies near zero to read the noise from; "
-            "use ipstudio.fusion.atrous.noise_sigma instead."
-        )
-    return float(np.sqrt(power[noise_only].mean()))
+    if noise_only.mean() >= MIN_NOISE_SHARE:
+        return float(np.sqrt(_windowed_power(data)[noise_only].mean()))
+    return patch_noise_sigma(data)
+
+
+def patch_noise_sigma(image: np.ndarray, patch: int = 7, keep: float = 0.3) -> float:
+    """Estimate white noise from the least-textured patches (patch PCA; Liu et al., 2013).
+
+    Image content occupies few directions of the ``patch x patch`` space of small patches,
+    noise all of them equally, so the smallest eigenvalue of the patches' covariance is close
+    to the noise variance. Three details keep it unbiased:
+
+    * only the ``keep`` share of patches with the least texture is used, ranked on a copy
+      smoothed by 5 px (ranking on the patches themselves, or on a lightly smoothed copy,
+      favours patches where the noise happened to be small: pure noise of 3 read 2.0);
+    * the eigenvalue is divided by the Marchenko-Pastur lower edge ``(1 - sqrt(p / n))^2``,
+      where the smallest eigenvalue of ``n`` noise samples in ``p`` dimensions sits;
+    * it needs no blur model.
+
+    Pure noise is read within 2%; SPOT 6, Pleiades Neo and Sentinel-2 tiles (blurred) within
+    3 to 20% high. A tile sharp up to Nyquist (Landsat 8) fills every direction and reads
+    several times too high; erring high makes a Wiener filter smooth more, not amplify noise.
+    """
+    data = ensure_2d(np.asarray(image, dtype=np.float64), "image")
+    patches = sliding_window_view(data, (patch, patch))[::2, ::2].reshape(-1, patch * patch)
+    # Rank patches by the texture of a smoothed copy: ranking by their own variance would
+    # favour patches where the noise happened to be small and bias the estimate low.
+    smooth = gaussian_blur(data, SELECTION_SMOOTHING)
+    texture = sliding_window_view(smooth, (patch, patch))[::2, ::2].reshape(-1, patch * patch)
+    variance = texture.var(axis=1)
+    patches = patches[variance <= np.quantile(variance, keep)]
+    centred = patches - patches.mean(axis=0)
+    smallest = np.linalg.eigvalsh(centred.T @ centred / len(centred))[0]
+    # From n samples in p dimensions, the smallest eigenvalue of pure noise's covariance sits at
+    # the Marchenko-Pastur lower edge sigma^2 (1 - sqrt(p / n))^2, not at sigma^2.
+    edge = (1.0 - np.sqrt(patch * patch / len(centred))) ** 2
+    return float(np.sqrt(max(smallest, 0.0) / edge))
 
 
 @dataclass(frozen=True)

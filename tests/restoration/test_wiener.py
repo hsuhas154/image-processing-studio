@@ -88,8 +88,6 @@ def test_noise_and_signal_spectrum_from_a_non_periodic_image(scene, rng):
         assert spectral_noise_sigma(noisy, blur) == pytest.approx(sigma, rel=0.05)
     law = power_law_spectrum(noisy, blur, sigma)
     assert 1.0 <= law.exponent <= 4.0 and law.amplitude > 0
-    with pytest.raises(ValueError, match="too few frequencies"):
-        spectral_noise_sigma(noisy, Blur(sigma=0.3))  # a slight blur erases nothing
 
 
 def test_cls_meets_the_noise_constraint(scene, rng):
@@ -115,3 +113,17 @@ def test_laplacian_otf_matches_its_kernel():
 def test_spectrum_array_needs_the_unpadded_grid(scene):
     with pytest.raises(ValueError, match="pad=0"):
         wiener_filter(scene, BLURS[0], signal_spectrum=np.ones(scene.shape), noise_sigma=1.0)
+
+
+def test_patch_noise_estimate_and_mild_blur_fallback(scene, rng):
+    from ipstudio.restoration.noise import patch_noise_sigma
+
+    blur = Blur.from_mtf(0.15)  # a sensor's own blur: no frequency is noise-only
+    clean = np.real(np.fft.ifft2(np.fft.fft2(scene) * blur.otf(scene.shape)))
+    for sigma in (2.0, 8.0):
+        noisy = clean + rng.normal(0, sigma, clean.shape)
+        assert patch_noise_sigma(noisy) == pytest.approx(sigma, rel=0.1)
+        assert spectral_noise_sigma(noisy, blur) == pytest.approx(sigma, rel=0.1)  # falls back
+    restored = wiener_filter(noisy, blur, pad=0)  # automatic Wiener works under mild blur too
+    span = float(np.ptp(scene))
+    assert psnr(scene, restored, span) > psnr(scene, noisy, span)
