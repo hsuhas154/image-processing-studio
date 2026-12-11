@@ -11,6 +11,7 @@ import streamlit as st
 
 from ipstudio.app.views import (
     data_explorer,
+    features,
     frequency_domain,
     home,
     restoration,
@@ -34,6 +35,9 @@ def main() -> None:
             st.Page(spatial_domain.render, title="Spatial Domain", url_path="spatial"),
             st.Page(frequency_domain.render, title="Frequency Domain", url_path="frequency"),
             st.Page(restoration.render, title="Restoration", url_path="restoration"),
+        ],
+        "Analysis": [
+            st.Page(features.render, title="Features", url_path="features"),
         ],
     }
     st.navigation(pages).run()

@@ -456,3 +456,60 @@ def test_restoration_page_asks_for_an_mtf_when_the_sensor_is_unknown():
     chooser.select("sentinel2_l1c").run()
     assert not app.exception, app.exception
     assert not app.warning  # Sentinel-2 products are not deconvolved
+
+
+def test_features_page_renders_every_view():
+    def page():
+        from ipstudio.app.views import features
+
+        features.render()
+
+    app = AppTest.from_function(page, default_timeout=180).run()
+    assert not app.exception
+    assert app.title[0].value == "Features"
+    feature = [r for r in app.sidebar.radio if r.label == "Feature"]
+    if not feature:  # no tile pairs and no upload on this machine: input prompt only
+        return
+    for view in feature[0].options:
+        next(r for r in app.sidebar.radio if r.label == "Feature").set_value(view).run()
+        assert not app.exception, view
+        detectors = [r for r in app.sidebar.radio if r.label == "Detector"]
+        for detector in detectors[0].options if detectors else []:
+            next(r for r in app.sidebar.radio if r.label == "Detector").set_value(detector).run()
+            assert not app.exception, (view, detector)
+
+
+def test_features_registration_recovers_an_added_shift():
+    def page():
+        from ipstudio.app.views import features
+
+        features.render()
+
+    app = AppTest.from_function(page, default_timeout=180).run()
+    feature = [r for r in app.sidebar.radio if r.label == "Feature"]
+    if not feature:
+        return
+    feature[0].set_value("Registration (PAN against MS)").run()
+    table = app.dataframe[0].value
+    base = table.set_index("method")["right (MS px)"]
+    shift = next(s for s in app.sidebar.select_slider if s.label.endswith("right (MS px)"))
+    shift.set_value(1.0).run()
+    assert not app.exception
+    moved = app.dataframe[0].value.set_index("method")["right (MS px)"]
+    for method in moved.index:
+        assert abs(moved[method] - base[method] - 1.0) < 0.05, method
+
+
+def test_feature_drawing_helpers():
+    import numpy as np
+
+    from ipstudio.app.views.features import central, draw_mask, draw_points
+
+    base = np.zeros((40, 50))
+    rgb = draw_points(base, np.array([20.0]), np.array([25.0]), 5)
+    assert rgb.shape == (40, 50, 3) and rgb[20, 30, 0] == 1.0 and rgb[20, 25, 0] == 0.0
+    mask = np.zeros((40, 50), dtype=bool)
+    mask[3, 4] = True
+    assert draw_mask(base, mask)[3, 4, 0] == 1.0
+    assert central(np.zeros((100, 60)), 32).shape == (32, 32)
+    assert central(np.zeros((10, 60)), 32).shape == (10, 32)
