@@ -10,11 +10,17 @@ multi-band gradient and as the plain mean of red, green and blue, to show what a
 Sentinel-2's 10 m bands (blue, green, red, NIR) share the synthetic PAN's grid; its 20 m bands
 are compared with the PAN reduced to 20 m.
 
+``corners``: are the corners of each component the PAN's corners? For each sensor and
+component, the 100 and the 300 strongest Harris (and Shi-Tomasi) corners at least 3 pixels apart,
+ranked by strength alone, are compared with the PAN's on the same grid; repeatability is the
+share of corners with a counterpart within 1.5 pixels, averaged over both directions.
+
 Results go to ``experiments/results/<timestamp>_features_<study>/`` (CSV and figures).
 
 Example::
 
     python scripts/features_study.py edges
+    python scripts/features_study.py corners
 """
 
 from __future__ import annotations
@@ -31,6 +37,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from scipy import ndimage as ndi
 
+from ipstudio.features.corners import harris, shi_tomasi
 from ipstudio.features.edges import canny
 from ipstudio.io.samples import available_tiles, load_tile_pair
 from ipstudio.io.tiling import TilePair
@@ -43,7 +50,7 @@ TRUE_COLOUR = ("red", "green", "blue")
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("study", choices=["edges"])
+    parser.add_argument("study", choices=["edges", "corners"])
     parser.add_argument("--out", type=Path, default=REPO_ROOT / "experiments" / "results")
     return parser.parse_args()
 
@@ -158,11 +165,141 @@ def _edge_figure(examples, out: Path) -> None:
     plt.close(fig)
 
 
+CORNER_COUNTS = (100, 300)
+DETECTORS = {"Harris": harris, "Shi-Tomasi": shi_tomasi}
+
+
+def repeatability(a: np.ndarray, b: np.ndarray, tolerance: float = 1.5) -> float:
+    """Share of points with a counterpart within ``tolerance`` pixels, averaged both ways."""
+    if len(a) == 0 or len(b) == 0:
+        return 0.0
+    distance = np.hypot(a[:, None, 0] - b[None, :, 0], a[:, None, 1] - b[None, :, 1])
+    forward = (distance.min(axis=1) <= tolerance).mean()
+    backward = (distance.min(axis=0) <= tolerance).mean()
+    return float((forward + backward) / 2)
+
+
+def strongest(find, image: np.ndarray, count: int) -> np.ndarray:
+    """Return the ``count`` strongest corners, ranked by strength alone.
+
+    No relative threshold: one very strong corner (a bright roof) would otherwise suppress the
+    rest, and two detectors would be compared on different numbers of corners.
+    """
+    return find(image, max_corners=count, threshold_rel=0.0)
+
+
+def corner_study(out: Path) -> None:
+    rows, examples = [], {}
+    for folder, name in available_tiles():
+        pair = load_tile_pair(folder, name)
+        pan = np.asarray(pair.pan.data, dtype=np.float64)
+        for detector, find in DETECTORS.items():
+            references: dict[tuple[int, int], np.ndarray] = {}
+            for component, image, factor in components(pair):
+                for count in CORNER_COUNTS:
+                    if (factor, count) not in references:
+                        references[factor, count] = strongest(find, reduce(pan, factor), count)
+                    found = strongest(find, image, count)
+                    rows.append(
+                        {
+                            "sensor": folder.name,
+                            "detector": detector,
+                            "component": component,
+                            "corners": count,
+                            "repeatability": repeatability(found, references[factor, count]),
+                        }
+                    )
+                    if count == CORNER_COUNTS[0]:
+                        examples[(folder.name, detector, component)] = (
+                            found,
+                            references[factor, count],
+                            reduce(pan, factor),
+                        )
+        print(folder.name, "done", flush=True)
+    out.mkdir(parents=True, exist_ok=True)
+    with (out / "corners.csv").open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    table = {
+        (r["sensor"], r["component"], r["detector"], r["corners"]): r["repeatability"] for r in rows
+    }
+    heads = [f"{d[:6]} {n}" for d in DETECTORS for n in CORNER_COUNTS]
+    print(f"\n{'sensor':16s} {'component':36s} " + " ".join(f"{h:>11s}" for h in heads))
+    for sensor, component in dict.fromkeys((r["sensor"], r["component"]) for r in rows):
+        values = [table[sensor, component, d, n] for d in DETECTORS for n in CORNER_COUNTS]
+        print(f"{sensor:16s} {component:36s} " + " ".join(f"{v:11.3f}" for v in values))
+    _corner_figure(examples, out)
+    print(f"\nresults in {out}")
+
+
+def _corner_figure(examples, out: Path) -> None:
+    sensors = list(dict.fromkeys(s for s, _, _ in examples))
+    shown = ["true colour (Di Zenzo)", "MS nir"]
+    fig, axes = plt.subplots(
+        len(sensors), len(shown), figsize=(8, 3.6 * len(sensors)), layout="constrained"
+    )
+    handles = None
+    for row, sensor in enumerate(sensors):
+        for col, component in enumerate(shown):
+            ax = axes[row, col]
+            ax.axis("off")
+            candidates = [
+                (sensor, "Harris", component),
+                (sensor, "Harris", "10 m " + component.removeprefix("MS ")),
+            ]
+            key = next((k for k in candidates if k in examples), None)
+            if key is None:
+                continue
+            found, reference, pan = examples[key]
+            side = min(128, pan.shape[0], pan.shape[1])
+            low, high = np.percentile(pan[:side, :side], [2, 98])
+            ax.imshow(np.clip((pan[:side, :side] - low) / (high - low), 0, 1), cmap="gray")
+            r = reference[(reference[:, 0] < side) & (reference[:, 1] < side)]
+            f = found[(found[:, 0] < side) & (found[:, 1] < side)]
+            (a,) = ax.plot(
+                r[:, 1],
+                r[:, 0],
+                "o",
+                ms=7,
+                mfc="none",
+                mec="#257de0",
+                mew=1.4,
+                ls="none",
+                label="PAN corners",
+            )
+            (b,) = ax.plot(
+                f[:, 1],
+                f[:, 0],
+                "+",
+                ms=7,
+                color="#f47230",
+                mew=1.4,
+                ls="none",
+                label="component corners",
+            )
+            handles = [a, b]
+            ax.set_title(f"{sensor}: {key[2]}", fontsize=8)
+    if handles:
+        fig.legend(handles=handles, loc="outside lower center", ncol=2, frameon=False, fontsize=9)
+    fig.suptitle(
+        "The 100 strongest Harris corners of a component and of the PAN on the same grid",
+        fontsize=10,
+    )
+    problems = label_collisions(fig)
+    if problems:
+        raise RuntimeError("; ".join(problems))
+    fig.savefig(out / "corner_overlays.png", dpi=130)
+    plt.close(fig)
+
+
 def main() -> None:
     args = parse_args()
     out = args.out / f"{datetime.now():%Y%m%d_%H%M%S}_features_{args.study}"
     if args.study == "edges":
         edge_study(out)
+    else:
+        corner_study(out)
 
 
 if __name__ == "__main__":

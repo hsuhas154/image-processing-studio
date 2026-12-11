@@ -43,6 +43,7 @@ __all__ = [
     "canny",
     "gradient",
     "laplacian_of_gaussian",
+    "scaled_bands",
     "zero_crossings",
 ]
 
@@ -56,8 +57,12 @@ OPERATORS = {
 Operator = Literal["sobel", "prewitt", "scharr"]
 
 
-def _bands(data: np.ndarray) -> np.ndarray:
-    """Bands last, scaled by their 2 to 98 percentile spread when there are several."""
+def scaled_bands(data: np.ndarray) -> np.ndarray:
+    """Return the bands last, each scaled by its 2 to 98 percentile spread if there are several.
+
+    Without the scaling, a band would weigh in a multi-band gradient by its units (SWIR
+    reflectance counts against blue digital numbers, for example).
+    """
     if data.ndim == 2:
         return data[:, :, None]
     if data.shape[2] == 1:
@@ -75,7 +80,7 @@ def gradient(image: np.ndarray, operator: Operator = "sobel") -> tuple[np.ndarra
         raise ValueError(f"operator must be one of {sorted(OPERATORS)}; got {operator!r}.")
     data = as_float_image(image)
     kernel = OPERATORS[operator]
-    bands = _bands(data)
+    bands = scaled_bands(data)
     gx = correlate(bands, kernel, mode="symmetric", method="direct")
     gy = correlate(bands, kernel.T, mode="symmetric", method="direct")
     if bands.shape[2] == 1:
