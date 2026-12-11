@@ -19,6 +19,11 @@ share of corners with a counterpart within 1.5 pixels, averaged over both direct
 cells, 3 x 3 blocks, 9 orientations) of the component and of the PAN on the same grid; the
 score is the mean cosine similarity of corresponding blocks (1: identical gradient layouts).
 
+``sift``: can a component's SIFT keypoints be matched to the PAN's? SIFT on the component and
+on the PAN on the same grid, descriptors matched (ratio 0.8, mutual), then a translation fitted
+by RANSAC (1 px tolerance): matches, inlier share and the fitted shift (near zero for the same
+acquisition; any residual is PAN/MS misregistration).
+
 Results go to ``experiments/results/<timestamp>_features_<study>/`` (CSV and figures).
 
 Example::
@@ -26,6 +31,7 @@ Example::
     python scripts/features_study.py edges
     python scripts/features_study.py corners
     python scripts/features_study.py hog
+    python scripts/features_study.py sift
 """
 
 from __future__ import annotations
@@ -45,6 +51,8 @@ from scipy import ndimage as ndi
 from ipstudio.features.corners import harris, shi_tomasi
 from ipstudio.features.edges import canny
 from ipstudio.features.hog import hog
+from ipstudio.features.matching import match_descriptors, ransac
+from ipstudio.features.sift import sift
 from ipstudio.io.samples import available_tiles, load_tile_pair
 from ipstudio.io.tiling import TilePair
 from ipstudio.visualization.plots import label_collisions
@@ -56,7 +64,7 @@ TRUE_COLOUR = ("red", "green", "blue")
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("study", choices=["edges", "corners", "hog"])
+    parser.add_argument("study", choices=["edges", "corners", "hog", "sift"])
     parser.add_argument("--out", type=Path, default=REPO_ROOT / "experiments" / "results")
     return parser.parse_args()
 
@@ -329,10 +337,60 @@ def hog_study(out: Path) -> None:
     print(f"\nresults in {out}")
 
 
+def sift_study(out: Path) -> None:
+    rows = []
+    for folder, name in available_tiles():
+        pair = load_tile_pair(folder, name)
+        pan = np.asarray(pair.pan.data, dtype=np.float64)
+        references = {}
+        for component, image, factor in components(pair):
+            if factor not in references:
+                references[factor] = sift(reduce(pan, factor))
+            reference, found = references[factor], sift(image)
+            ia, ib = match_descriptors(found.descriptors, reference.descriptors)
+            row = {
+                "sensor": folder.name,
+                "component": component,
+                "keypoints": len(found),
+                "pan_keypoints": len(reference),
+                "matches": len(ia),
+                "inliers": 0,
+                "inlier_share": 0.0,
+                "shift_x": np.nan,
+                "shift_y": np.nan,
+            }
+            if len(ia) >= 3:
+                fit = ransac(found.xy[ia], reference.xy[ib], "translation", threshold=1.0)
+                row.update(
+                    inliers=fit.count,
+                    inlier_share=fit.count / len(ia),
+                    shift_x=float(fit.matrix[0, 2]),
+                    shift_y=float(fit.matrix[1, 2]),
+                )
+            rows.append(row)
+        print(folder.name, "done", flush=True)
+    out.mkdir(parents=True, exist_ok=True)
+    with (out / "sift.csv").open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    print(
+        f"\n{'sensor':16s} {'component':36s} {'kp':>5s} {'matches':>7s} {'inliers':>7s} "
+        f"{'share':>6s} {'shift x, y (px)':>16s}"
+    )
+    for r in rows:
+        print(
+            f"{r['sensor']:16s} {r['component']:36s} {r['keypoints']:5d} {r['matches']:7d} "
+            f"{r['inliers']:7d} {r['inlier_share']:6.2f} {r['shift_x']:+7.2f} {r['shift_y']:+7.2f}"
+        )
+    print(f"\nresults in {out}")
+
+
 def main() -> None:
     args = parse_args()
     out = args.out / f"{datetime.now():%Y%m%d_%H%M%S}_features_{args.study}"
-    {"edges": edge_study, "corners": corner_study, "hog": hog_study}[args.study](out)
+    studies = {"edges": edge_study, "corners": corner_study, "hog": hog_study, "sift": sift_study}
+    studies[args.study](out)
 
 
 if __name__ == "__main__":
