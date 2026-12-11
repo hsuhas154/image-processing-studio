@@ -29,13 +29,17 @@ restoration studies.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import numpy as np
 
 from ipstudio.core.validation import as_float_image
+from ipstudio.frequency.fft_engine import radial_frequency
 from ipstudio.spatial.convolution import convolve
 from ipstudio.spatial.filters import gaussian_kernel
 
 __all__ = [
+    "Blur",
     "add_gaussian_noise",
     "add_poisson_noise",
     "add_salt_pepper",
@@ -159,6 +163,49 @@ def psf_to_otf(psf: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
     padded[: psf.shape[0], : psf.shape[1]] = psf
     padded = np.roll(padded, (-(psf.shape[0] // 2), -(psf.shape[1] // 2)), axis=(0, 1))
     return np.fft.fft2(padded)
+
+
+@dataclass(frozen=True)
+class Blur:
+    """A blur that restoration filters can invert: a PSF, or a Gaussian defined in frequency.
+
+    Give exactly one of ``psf`` (any kernel, sampled) or ``sigma`` (a Gaussian of that width in
+    pixels, built as its exact OTF, the right model for a sensor on its own grid).
+    """
+
+    psf: np.ndarray | None = None
+    sigma: float | None = None
+
+    def __post_init__(self) -> None:
+        if (self.psf is None) == (self.sigma is None):
+            raise ValueError("Give exactly one of psf or sigma.")
+        if self.sigma is not None and self.sigma <= 0:
+            raise ValueError(f"sigma must be positive; got {self.sigma}.")
+
+    @classmethod
+    def from_mtf(cls, nyquist_gain: float, sampling_ratio: float = 1.0) -> Blur:
+        """Gaussian blur of a sensor with MTF ``nyquist_gain`` at Nyquist.
+
+        See :func:`gaussian_sigma_for_mtf` for ``sampling_ratio``.
+        """
+        return cls(sigma=gaussian_sigma_for_mtf(nyquist_gain, sampling_ratio))
+
+    @property
+    def reach(self) -> int:
+        """How far (pixels) the blur spreads a point: the padding that avoids wrap-around."""
+        if self.psf is not None:
+            return int(max(self.psf.shape) // 2)
+        return int(np.ceil(4.0 * self.sigma))
+
+    def otf(self, shape: tuple[int, int], *, half: bool = False) -> np.ndarray:
+        """OTF on the unshifted FFT grid of ``shape`` (the real-FFT half grid if ``half``)."""
+        if self.sigma is not None:
+            distance = radial_frequency(shape, half=half)
+            return np.exp(-2.0 * np.pi**2 * self.sigma**2 * distance**2)
+        full = psf_to_otf(self.psf, shape)
+        if np.abs(full.imag).max() <= 1e-12 * np.abs(full).max():
+            full = full.real  # a point-symmetric PSF has a real OTF
+        return full[:, : shape[1] // 2 + 1] if half else full
 
 
 def mtf_at(psf: np.ndarray, fu: float, fv: float = 0.0) -> float:
