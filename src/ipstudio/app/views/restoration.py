@@ -132,7 +132,7 @@ def _estimate(band: np.ndarray, blur: Blur, chosen: Settings) -> Settings:
 
 
 def _restore_band(band: np.ndarray, blur: Blur, s: Settings) -> np.ndarray:
-    pad = blur.reach
+    pad = None  # borders prepared for the blur: mirror padding or edge tapering
     if s.method == "Wiener (automatic)":
         return wiener_filter(
             band, blur, signal_spectrum=s.spectrum, noise_sigma=s.noise_sigma, pad=pad

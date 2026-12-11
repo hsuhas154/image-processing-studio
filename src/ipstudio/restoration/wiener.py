@@ -25,8 +25,9 @@ with ``gamma`` found by bisection so that the residual equals the noise. It need
 level, not the signal spectrum.
 
 All filters are transfer functions applied with the frequency module's ``apply_transfer`` (real
-FFT, reflect padding by the blur's reach unless ``pad`` is given; ``pad=0`` for an image blurred
-with circular convolution).
+FFT). By default the borders are handled for the blur (mirror padding, or the periodic-plus-
+smooth split for a directional blur, see :mod:`ipstudio.restoration.boundaries`); ``pad=0``
+keeps an image blurred with circular convolution exactly circular.
 """
 
 from __future__ import annotations
@@ -37,6 +38,7 @@ import numpy as np
 
 from ipstudio.frequency.fft_engine import radial_frequency
 from ipstudio.frequency.frequency_filters import apply_transfer
+from ipstudio.restoration.boundaries import periodic_smooth, restore_with_borders
 from ipstudio.restoration.degradation import Blur
 from ipstudio.restoration.noise import PowerLaw, power_law_spectrum, spectral_noise_sigma
 
@@ -89,7 +91,14 @@ def wiener_filter(
     pad : int, optional
         Reflect padding; defaults to the blur's reach.
     """
-    pad = blur.reach if pad is None else pad
+
+    def apply(transfer) -> np.ndarray:
+        if pad is None:
+            return restore_with_borders(
+                image, blur, lambda data, p: apply_transfer(data, transfer, pad=p)
+            )
+        return apply_transfer(image, transfer, pad=pad)
+
     if k is not None:
         if k < 0:
             raise ValueError(f"k must be non-negative; got {k}.")
@@ -97,7 +106,7 @@ def wiener_filter(
         def transfer(shape, *, half=False):
             return wiener_transfer(blur.otf(shape, half=half), k)
 
-        return apply_transfer(image, transfer, pad=pad)
+        return apply(transfer)
 
     if noise_sigma is None:
         noise_sigma = spectral_noise_sigma(image, blur)
@@ -122,7 +131,7 @@ def wiener_filter(
         psd = model(distance, floor=1.0 / max(shape))
         return wiener_transfer(blur.otf(shape, half=half), noise_sigma**2 / psd)
 
-    return apply_transfer(image, transfer, pad=pad)
+    return apply(transfer)
 
 
 def laplacian_otf(shape: tuple[int, int], *, half: bool = False) -> np.ndarray:
@@ -160,11 +169,14 @@ def constrained_least_squares(
     finds it; the search uses the image's own circular spectrum).
     """
     data = np.asarray(image, dtype=np.float64)
-    pad = blur.reach if pad is None else pad
     if noise_sigma is None:
         noise_sigma = spectral_noise_sigma(data, blur)
     if gamma is None:
-        spectrum = np.fft.fft2(data - data.mean())
+        # The residual is measured on the circular model. For a non-periodic image (default
+        # borders) the jump between opposite borders would count as residual, push gamma down
+        # and leave the estimate under-regularized, so its periodic component is used.
+        source = periodic_smooth(data)[0] if pad is None else data
+        spectrum = np.fft.fft2(source - source.mean())
         otf = blur.otf(data.shape)
         penalty = laplacian_otf(data.shape)
         target = noise_sigma**2
@@ -187,4 +199,10 @@ def constrained_least_squares(
     def transfer(shape, *, half=False):
         return _cls_transfer(blur.otf(shape, half=half), laplacian_otf(shape, half=half), chosen)
 
-    return ClsResult(apply_transfer(data, transfer, pad=pad), chosen, float(noise_sigma))
+    if pad is None:
+        restored = restore_with_borders(
+            data, blur, lambda band, p: apply_transfer(band, transfer, pad=p)
+        )
+    else:
+        restored = apply_transfer(data, transfer, pad=pad)
+    return ClsResult(restored, chosen, float(noise_sigma))

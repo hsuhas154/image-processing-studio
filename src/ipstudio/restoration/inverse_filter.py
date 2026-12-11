@@ -16,8 +16,8 @@ thousands. Two classic remedies, both crude next to the Wiener filter:
 All three are transfer functions applied in the frequency domain
 (:func:`ipstudio.frequency.frequency_filters.apply_transfer`). For an image blurred with
 circular convolution (``degrade(..., boundary="wrap")``) use ``pad=0``, which keeps the
-transform exactly circular; for real images, pad by the blur's reach to limit ringing at the
-borders.
+transform exactly circular; for real images the default prepares the borders
+(:mod:`ipstudio.restoration.boundaries`).
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ import numpy as np
 
 from ipstudio.frequency.fft_engine import radial_frequency
 from ipstudio.frequency.frequency_filters import apply_transfer
+from ipstudio.restoration.boundaries import restore_with_borders
 from ipstudio.restoration.degradation import Blur
 
 __all__ = ["inverse_filter", "inverse_transfer"]
@@ -84,10 +85,12 @@ def inverse_filter(
 ) -> np.ndarray:
     """Restore ``image`` blurred by ``blur`` with the (thresholded, radially limited) inverse.
 
-    ``pad`` defaults to the blur's reach (reflect padding for real images); use ``0`` for an
-    image degraded with circular convolution. See :func:`inverse_transfer` for the options.
+    By default the borders are handled for the blur (mirror padding, or the periodic-plus-smooth
+    split for a directional blur: :mod:`ipstudio.restoration.boundaries`); ``pad`` sets a mirror
+    padding instead,
+    ``0`` for an image degraded with circular convolution. See :func:`inverse_transfer` for the
+    options.
     """
-    pad = blur.reach if pad is None else pad
 
     def transfer(shape: tuple[int, int], *, half: bool = False) -> np.ndarray:
         distance = radial_frequency(shape, half=half) if cutoff is not None else None
@@ -99,4 +102,8 @@ def inverse_filter(
             distance=distance,
         )
 
+    if pad is None:
+        return restore_with_borders(
+            image, blur, lambda data, p: apply_transfer(data, transfer, pad=p)
+        )
     return apply_transfer(image, transfer, pad=pad)
