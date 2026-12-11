@@ -60,6 +60,8 @@ METHODS = (
     "Inverse (naive)",
 )
 REAL_METHODS = (*METHODS[:2], "Inverse (thresholded)")
+#: Thresholds on |H| offered for the thresholded inverse, each shown exactly.
+THRESHOLDS = (0.001, 0.002, 0.005, 0.01, 0.02, 0.03, 0.05, 0.07, 0.1, 0.15, 0.2, 0.3, 0.5)
 #: Side of the central region used to estimate automatic settings (and to simulate).
 ESTIMATION_SIDE = 2048
 
@@ -111,7 +113,16 @@ def _method_controls(sb, methods: tuple[str, ...]) -> Settings:
         exponent = sb.slider("log10 K", -6.0, 0.0, -3.0, 0.25, help="Noise-to-signal ratio.")
         return Settings(method, k=10**exponent)
     if method == "Inverse (thresholded)":
-        return Settings(method, threshold=sb.slider("Threshold on |H|", 0.001, 0.5, 0.05, 0.001))
+        threshold = sb.select_slider(
+            "Threshold on |H|",
+            THRESHOLDS,
+            value=0.05,
+            format_func=lambda v: f"{v:g}",
+            help="Frequencies where the blur keeps less than this share of the contrast are "
+            "dropped instead of divided by. Fixed values: a free slider showing two decimals "
+            "would hide which value is really in use.",
+        )
+        return Settings(method, threshold=threshold)
     if method == "Inverse (radially limited)":
         cutoff = sb.slider("Cutoff D0 (cycles/pixel)", 0.05, 0.5, 0.3, 0.01)
         return Settings(method, threshold=0.001, cutoff=cutoff)

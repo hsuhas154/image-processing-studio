@@ -389,6 +389,7 @@ def test_restoration_page_simulates_every_blur_and_method():
     app = AppTest.from_function(page, default_timeout=180).run()
     assert not app.exception, app.exception
     assert app.title[0].value == "Restoration"
+    from ipstudio.app.views import restoration
     from ipstudio.app.views.restoration import METHODS
 
     for blur in ("Sensor (Gaussian MTF)", "Motion", "Defocus"):
@@ -398,6 +399,19 @@ def test_restoration_page_simulates_every_blur_and_method():
             assert not app.exception, (blur, method, app.exception)
             labels = [m.label for m in app.metric]
             assert "PSNR" in labels and "SSIM" in labels
+    # Every threshold position is a distinct value, displayed exactly (no hidden sub-steps).
+    next(s for s in app.sidebar.selectbox if s.label == "Method").select(
+        "Inverse (thresholded)"
+    ).run()
+    threshold = next(s for s in app.sidebar.select_slider if s.label == "Threshold on |H|")
+    assert list(threshold.options) == [f"{v:g}" for v in restoration.THRESHOLDS]
+    scores = []
+    for value in (0.005, 0.01, 0.02):
+        threshold.set_value(value).run()
+        assert not app.exception, app.exception
+        scores.append(next(m.value for m in app.metric if m.label == "PSNR"))
+        threshold = next(s for s in app.sidebar.select_slider if s.label == "Threshold on |H|")
+    assert len(set(scores)) == 3  # three thresholds, three different results
 
 
 def test_restoration_page_compensates_a_sensor_mtf_and_flags_restored_products():
