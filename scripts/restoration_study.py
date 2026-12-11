@@ -54,6 +54,7 @@ from ipstudio.restoration.degradation import (
 )
 from ipstudio.restoration.inverse_filter import inverse_filter
 from ipstudio.restoration.wiener import constrained_least_squares, wiener_filter
+from ipstudio.visualization.plots import label_collisions, label_line_ends
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CROP = 512
@@ -265,32 +266,27 @@ def plot(folder: Path) -> None:
     blurs = list(dict.fromkeys(r["blur"] for r in cases))
     levels = sorted({r["bsnr"] for r in cases}, key=float, reverse=True)
 
-    fig, axes = plt.subplots(1, len(blurs), figsize=(11, 3.4), layout="constrained")
+    fig, axes = plt.subplots(1, len(blurs), figsize=(11, 3.6), layout="constrained")
     ks = sorted({r["k"] for r in curves}, key=float)
     for ax, blur in zip(axes, blurs, strict=True):
+        lines = []
         for colour, level in zip(RAMP, levels, strict=False):
             y = [_median(curves, "psnr", blur=blur, bsnr=level, k=k) for k in ks]
-            ax.plot([float(k) for k in ks], y, color=colour, lw=1.6)
-            peak = int(np.nanargmax(y))
-            ax.annotate(
-                f"{float(level):.0f} dB",
-                (float(ks[peak]), y[peak]),
-                xytext=(0, 4),
-                textcoords="offset points",
-                ha="center",
-                fontsize=8,
-                color="#333333",
-            )
+            lines += ax.plot([float(k) for k in ks], y, color=colour, lw=1.6)
         ax.set_xscale("log")
         ax.set_title(blur, fontsize=9)
         ax.set_xlabel("constant K")
         ax.grid(alpha=0.25, lw=0.5)
+        # Names beside the left ends, where the curves are far apart (BSNR 50 on top).
+        label_line_ends(ax, lines, [f"BSNR {float(v):.0f}" for v in levels], side="left")
+        ax.set_xticks([1e-6, 1e-4, 1e-2, 1.0])  # ticks only where there is data
+        ax.minorticks_off()
     axes[0].set_ylabel("PSNR (dB), median of 12 cases")
     fig.suptitle("Wiener filter with a constant K: PSNR against K, one curve per BSNR", fontsize=10)
-    fig.savefig(folder / "psnr_vs_k.png", dpi=150)
+    _save_clean(fig, folder / "psnr_vs_k.png")
     plt.close(fig)
 
-    fig, axes = plt.subplots(1, len(blurs), figsize=(11, 3.6), layout="constrained", sharey=False)
+    fig, axes = plt.subplots(1, len(blurs), figsize=(11, 3.9), layout="constrained", sharey=False)
     x = [float(level) for level in levels]
     for ax, blur in zip(axes, blurs, strict=True):
         for colour, method in zip(SERIES, SHOWN, strict=True):
@@ -302,14 +298,25 @@ def plot(folder: Path) -> None:
         ax.invert_xaxis()  # noisier to the right
         ax.grid(alpha=0.25, lw=0.5)
     axes[0].set_ylabel("PSNR (dB), median of 12 cases")
-    axes[-1].legend(fontsize=7.5, frameon=False, loc="upper right")
+    handles, names = axes[0].get_legend_handles_labels()
+    fig.legend(
+        handles, names, loc="outside lower center", ncol=len(SHOWN), frameon=False, fontsize=8
+    )  # below the panels: clear of every curve
     fig.suptitle(
         "Restoration quality against noise (naive inverse not shown: -40 to +60 dB)", fontsize=10
     )
-    fig.savefig(folder / "methods_vs_noise.png", dpi=150)
+    _save_clean(fig, folder / "methods_vs_noise.png")
     plt.close(fig)
 
     _visual_example(folder, plt)
+
+
+def _save_clean(fig, path: Path) -> None:
+    """Save ``fig`` only if no label or legend touches a curve or another label."""
+    problems = label_collisions(fig)
+    if problems:
+        raise RuntimeError(f"{path.name}: labels collide: " + "; ".join(problems))
+    fig.savefig(path, dpi=150)
 
 
 def _visual_example(folder: Path, plt) -> None:
@@ -344,7 +351,7 @@ def _visual_example(folder: Path, plt) -> None:
         ax.set_title(title + score, fontsize=8)
         ax.axis("off")
     fig.suptitle(f"Motion blur (9 px at 30 deg), BSNR 30 dB, {sensor} crop 256 x 256", fontsize=10)
-    fig.savefig(folder / "visual_example.png", dpi=150)
+    _save_clean(fig, folder / "visual_example.png")
     plt.close(fig)
 
 

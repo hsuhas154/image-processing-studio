@@ -78,13 +78,25 @@ def response_figure(
     for label, response in responses.items():
         ax.plot(*radial_profile(response), label=label)
     ax.axvline(0.5, color="0.6", linestyle=":", linewidth=1)
-    ax.text(0.5, ax.get_ylim()[1], " Nyquist (axes)", va="top", fontsize=8, color="0.4")
+    # The Nyquist label sits just above the plotting frame and the legend below the axes, so
+    # neither can touch a curve (checked by visualization.plots.label_collisions in the tests).
+    ax.annotate(
+        "Nyquist (axes)",
+        xy=(0.5, 1.0),
+        xycoords=("data", "axes fraction"),
+        xytext=(0, 3),
+        textcoords="offset points",
+        ha="center",
+        va="bottom",
+        fontsize=8,
+        color="0.4",
+    )
     ax.set_xlabel("Distance from DC, D (cycles per pixel)")
     ax.set_ylabel("Gain H(D)")
     ax.set_xlim(0, MAX_RADIAL_FREQUENCY)
-    ax.set_title(title)
+    ax.set_title(title, pad=14)
     ax.grid(alpha=0.3)
-    ax.legend()
+    fig.legend(loc="outside lower center", ncol=min(4, len(responses)), frameon=False, fontsize=8)
     return fig
 
 
