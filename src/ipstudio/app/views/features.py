@@ -121,16 +121,29 @@ def canvas(base: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return base * 0.7, MARK_ON_COLOUR
 
 
+def ring_radius(shape: tuple[int, ...]) -> int:
+    """Return a ring radius, in image pixels, that looks about the same size for any image.
+
+    Every image is shown equally wide, so a fixed radius would shrink on a large one until the
+    rings can no longer be told apart (at 768 pixels, 3 gives rings 8 screen pixels wide).
+    """
+    return max(3, round(0.0078 * max(shape[:2])))
+
+
 def draw_points(
     base: np.ndarray, rows: np.ndarray, cols: np.ndarray, radius: np.ndarray | int = 3
 ) -> np.ndarray:
-    """Draw a ring around each ``(row, col)`` on an RGB copy of the image."""
+    """Draw a ring around each ``(row, col)`` on an RGB copy of the image.
+
+    Rings are two pixels thick on images that are not enlarged on screen.
+    """
     rgb, mark = canvas(base)
+    widths = (0, 1) if max(base.shape[:2]) >= 700 else (0,)
     radii = np.broadcast_to(np.asarray(radius, dtype=float), np.shape(rows))
     for r, c, rad in zip(np.rint(rows).astype(int), np.rint(cols).astype(int), radii, strict=True):
         angles = np.linspace(0, 2 * np.pi, max(int(8 * rad), 12), endpoint=False)
-        rr = np.rint(r + rad * np.sin(angles)).astype(int)
-        cc = np.rint(c + rad * np.cos(angles)).astype(int)
+        rr = np.concatenate([np.rint(r + (rad - w) * np.sin(angles)) for w in widths]).astype(int)
+        cc = np.concatenate([np.rint(c + (rad - w) * np.cos(angles)) for w in widths]).astype(int)
         keep = (rr >= 0) & (rr < base.shape[0]) & (cc >= 0) & (cc < base.shape[1])
         rgb[rr[keep], cc[keep]] = mark
     return rgb
@@ -238,7 +251,7 @@ def _corners(image: np.ndarray) -> None:
     found = corners_by_contrast(response, detector, count=count, spacing=spacing, contrast=contrast)
     cols = st.columns(2)
     cols[0].image(
-        draw_points(picture(image), found[:, 0], found[:, 1]),
+        draw_points(picture(image), found[:, 0], found[:, 1], ring_radius(image.shape)),
         caption=f"{len(found)} {detector} corners",
         clamp=True,
         width="stretch",
@@ -289,11 +302,16 @@ def _sift(image: np.ndarray) -> None:
     contrast = _pick(sb, "Contrast threshold", (0.01, 0.02, 0.03, 0.04, 0.06, 0.08), 0.04)
     found = sift(image, contrast_threshold=contrast)
     strongest = np.argsort(-found.response, kind="stable")[:limit]
-    xy, size = found.xy[strongest], found.size[strongest]
+    # A blob with several dominant directions is one keypoint per direction, all in one place.
+    places = np.unique(np.column_stack([found.xy, found.size])[strongest], axis=0)
+    smallest = max(2, ring_radius(image.shape) - 1)
     cols = st.columns(2)
     cols[0].image(
-        draw_points(picture(image), xy[:, 1], xy[:, 0], np.maximum(size / 2, 2)),
-        caption=f"{len(xy)} strongest of {len(found)} SIFT keypoints (ring: scale)",
+        draw_points(
+            picture(image), places[:, 1], places[:, 0], np.maximum(places[:, 2] / 2, smallest)
+        ),
+        caption=f"{len(strongest)} strongest of {len(found)} SIFT keypoints, in {len(places)} "
+        f"places (ring radius: scale, at least {smallest} px)",
         clamp=True,
         width="stretch",
     )
@@ -311,6 +329,8 @@ def _sift(image: np.ndarray) -> None:
     )
     extrema = scale_space_extrema(dog, threshold=contrast)
     st.caption(
+        "Left: a place with several dominant gradient directions holds one keypoint for each, so "
+        "there can be fewer rings than keypoints. "
         f"Right: the own scale space, with {len(extrema)} extrema at the same contrast threshold. "
         "OpenCV's count on the left differs by design: it first doubles the image, which adds "
         "the smallest blobs, then refines positions and rejects extrema along edges."

@@ -254,6 +254,7 @@ def detail_view(
     read_result: Callable[[tuple[int, int, int, int]], np.ndarray],
     *,
     key: str,
+    original_label: str = "Original",
     result_display: Callable[[np.ndarray], np.ndarray] | None = None,
     result_label: str = "original's display range",
     change_baseline: Callable[[np.ndarray], np.ndarray] | None = None,
@@ -275,6 +276,8 @@ def detail_view(
         Returns the full-resolution output for a ``(row, col, height, width)`` window.
     key : str
         Unique widget-key prefix for this view.
+    original_label : str
+        What the input is, for its caption (a simulation restores a degraded image).
     result_display : callable, optional
         Maps the result crop to ``[0, 1]`` for display. By default the result is drawn on the
         original crop's range, the honest comparison (brightness changes stay visible); a
@@ -326,7 +329,7 @@ def detail_view(
     st.html(
         pixel_exact_row(
             [
-                ("Original, 1:1", linear_stretch(crop, lo, hi)),
+                (f"{original_label}, 1:1", linear_stretch(crop, lo, hi)),
                 (f"Result, 1:1 ({result_label})", shown_result),
                 (
                     f"Change, 1:1 ({change_label}; {change_scale_text(scale)})",

@@ -64,6 +64,22 @@ def test_three_bands_are_shown_and_marked_in_colour(rng):
     np.testing.assert_allclose(marked[10, 10], shown[10, 10] * 0.7)
 
 
+def test_rings_keep_their_size_on_screen():
+    # every image is shown equally wide: the share of the width is the size on screen
+    shares = [(2 * features.ring_radius((n, n)) + 1) / n for n in (512, 768, 1024)]
+    assert min(shares) > 0.016 and max(shares) / min(shares) < 1.1
+    assert features.ring_radius((256, 256)) == 3
+
+
+def test_every_corner_gets_its_own_visible_ring():
+    rows, cols = np.array([100.0, 100.0, 400.0]), np.array([100.0, 106.0, 700.0])
+    radius = features.ring_radius((768, 768))
+    marked = features.draw_points(np.zeros((768, 768)), rows, cols, radius)
+    for r, c in zip(rows.astype(int), cols.astype(int), strict=True):
+        top = marked[r - radius, c]
+        np.testing.assert_array_equal(top, features.MARK)
+
+
 def test_corner_cut_keeps_the_same_corners_for_both_detectors_and_drops_noise(rng):
     image = rng.normal(scale=0.2, size=(120, 120))  # weak texture everywhere
     image[40:80, 40:80] += 100.0  # one square: four corners
@@ -143,3 +159,37 @@ def test_notes_and_controls_match_the_chosen_detector_and_component():
     _widget(app, "radio", "Detector").set_value("Laplacian of Gaussian").run()
     assert "Derivative operator" not in [s.label for s in app.sidebar.selectbox]
     assert not app.exception
+
+
+@pytest.mark.skipif("spot6_7" not in TILES, reason="SPOT 6 tile not on this machine")
+def test_sift_draws_one_ring_per_place_and_says_how_many(monkeypatch):
+    drawn = []
+    original = features.draw_points
+    monkeypatch.setattr(
+        features,
+        "draw_points",
+        lambda *a: drawn.append(set(zip(*a[1:], strict=True))) or original(*a),
+    )
+    captions = []
+    real_image = features.st.delta_generator.DeltaGenerator.image
+    monkeypatch.setattr(
+        features.st.delta_generator.DeltaGenerator,
+        "image",
+        lambda self, *a, **k: captions.append(k.get("caption", "")) or real_image(self, *a, **k),
+    )
+    app = _open("features")
+    _widget(app, "selectbox", "Tile pair").select(TILES["spot6_7"]).run()
+    _widget(app, "selectbox", "Component").select("MS true colour (red, green, blue)").run()
+    _widget(app, "radio", "Feature").set_value("SIFT keypoints").run()
+    assert not app.exception
+    caption = next(c for c in reversed(captions) if "SIFT keypoints" in c)
+    places = int(caption.split(" in ")[1].split()[0])
+    assert caption.startswith("500 strongest of ") and places == len(drawn[-1]) < 500
+
+
+@pytest.mark.skipif("sentinel2_l1c" not in TILES, reason="Sentinel-2 tile not on this machine")
+def test_simulated_restoration_labels_its_input_as_degraded():
+    app = _open("restoration")
+    assert not app.exception
+    html = " ".join(str(h.proto) for h in app.get("html"))
+    assert "Degraded, 1:1" in html and "Original, 1:1" not in html

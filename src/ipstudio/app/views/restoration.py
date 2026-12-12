@@ -232,6 +232,7 @@ def _simulate(selection: Selection, policy, max_side: int) -> None:
         degraded,
         output.read_window,
         key="restoration_sim",
+        original_label="Degraded",
         result_display=lambda crop: linear_stretch(crop, lo, hi),
         result_label="truth's display range",
     )
