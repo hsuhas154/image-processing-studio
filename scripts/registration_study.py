@@ -4,7 +4,8 @@ r"""Co-registration study: PAN against MS within each product, and every sensor 
 (``features.registration.resample_to_grid``) and compared with each MS band, the true-colour
 mean and the mean of all MS bands (each scaled by its spread). What remains is the product's
 band-to-band misregistration: MS content position minus PAN content position, in MS pixels
-and metres, by phase correlation (iteratively refined) and by SIFT + RANSAC.
+and metres, by phase correlation (iteratively refined) and by SIFT + RANSAC. Pléiades Neo is in
+sensor geometry, without a map grid, so it gets no metres.
 
 ``cross-sensor``: windows of the raw Sentinel-2 L1C (synthetic PAN: mean of B02, B03, B04,
 B08), Landsat 8 (PAN, B8) and Pléiades Neo (PAN) products inside the SPOT 6 PAN footprint. The
@@ -125,8 +126,8 @@ def pan_ms_study(out: Path) -> None:
                         "method": d.method,
                         "right_px": d.right_px,
                         "down_px": d.down_px,
-                        "east_m": d.east_m,
-                        "north_m": d.north_m,
+                        "east_m": d.east_m if pair.ms.crs else float("nan"),
+                        "north_m": d.north_m if pair.ms.crs else float("nan"),
                         "quality": d.quality,
                         "support": d.support,
                         "reliable": agree(found, AGREEMENT_PX),
@@ -139,9 +140,12 @@ def pan_ms_study(out: Path) -> None:
         f"{'east, north (m)':>16s} {'quality':>7s}"
     )
     for r in rows:
+        metres = f"{r['east_m']:+7.2f} {r['north_m']:+7.2f}"
+        if np.isnan(r["east_m"]):
+            metres = f"{'no map grid':>15s}"
         print(
             f"{r['sensor']:15s} {r['component']:30s} {r['method']:18s} "
-            f"{r['right_px']:+9.3f} {r['down_px']:+9.3f} {r['east_m']:+7.2f} {r['north_m']:+7.2f}"
+            f"{r['right_px']:+9.3f} {r['down_px']:+9.3f} {metres}"
             f" {r['quality']:7.2f}{'' if r['reliable'] else '  unreliable'}"
         )
     print(f"\nresults in {out}")
