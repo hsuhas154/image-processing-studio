@@ -33,6 +33,7 @@ import rasterio
 from rasterio.windows import Window
 from threadpoolctl import threadpool_limits
 
+from ipstudio.io.raster_io import open_raster
 from ipstudio.io.sensors import BandFile, SensorSpec, find_band_file, load_sensors
 from ipstudio.restoration.degradation import gaussian_sigma_for_mtf
 from ipstudio.restoration.reference_mtf import Grid, fit_reference_mtf, spectral_weights
@@ -101,7 +102,7 @@ def fit_window(job: tuple) -> object | None:
     pan_path = next(reference_dir.glob("**/IMG_SPOT6_P_*_R1C1.JP2"))
     stack = []
     for band in bands:
-        with rasterio.open(find_band_file(product_dir, band_file(sensor, band))) as src:
+        with open_raster(find_band_file(product_dir, band_file(sensor, band))) as src:
             grid = Grid.from_affine(src.transform)
             n = int(side / grid.pixel)
             col = int((cx - side / 2 - grid.x0) / grid.pixel)
@@ -112,7 +113,7 @@ def fit_window(job: tuple) -> object | None:
         return None
     sub = Grid(grid.x0 + col * grid.pixel, grid.y0 - row * grid.pixel, grid.pixel)
     margin = 4.5 * grid.pixel + 60.0
-    with rasterio.open(pan_path) as pan:
+    with open_raster(pan_path) as pan:
         try:
             fine, fine_grid = reference_window(
                 pan, sub.x0 - margin, sub.y0 + margin, n * grid.pixel + 2 * margin
@@ -128,7 +129,7 @@ def fit_window(job: tuple) -> object | None:
 
 def main() -> None:
     args = parse_args()
-    with rasterio.open(next(args.reference_dir.glob("**/IMG_SPOT6_P_*_R1C1.JP2"))) as pan:
+    with open_raster(next(args.reference_dir.glob("**/IMG_SPOT6_P_*_R1C1.JP2"))) as pan:
         centres = window_centres(pan, args.window_m, args.windows)
     bands = tuple(args.bands)
     jobs = [

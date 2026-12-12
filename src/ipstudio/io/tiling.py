@@ -11,10 +11,11 @@ PAN grid, kept as ``hr_bands`` and combined into a synthetic PAN (see
 
 Grid alignment
 --------------
-PAN and MS grids are not necessarily edge-aligned. In SPOT 6/7 and Pleiades Neo products the
-centre of every MS pixel coincides with the centre of a PAN pixel, so the MS pixel footprint is
-shifted by half a PAN pixel relative to an edge-aligned ``ratio x ratio`` block; Landsat and
-Sentinel-2 grids share their upper-left corner and are edge-aligned. The residual is stored as
+PAN and MS grids are not necessarily edge-aligned. In Pleiades Neo products the centre of every
+MS pixel coincides with the centre of a PAN pixel, so the MS pixel footprint is shifted by half a
+PAN pixel relative to an edge-aligned ``ratio x ratio`` block; so it is in Landsat products. SPOT
+6/7 (read with its world files, see :func:`~ipstudio.io.raster_io.open_raster`) and Sentinel-2
+grids share their upper-left corner and are edge-aligned. The residual is stored as
 ``ms_center_offset_pan_px = (dx, dy)``: the position of an MS pixel centre in PAN pixel units,
 relative to the centre of its edge-aligned PAN block. ``(0, 0)`` means edge-aligned grids.
 Pan-sharpening uses it to interpolate MS onto the PAN grid without a spatial shift.

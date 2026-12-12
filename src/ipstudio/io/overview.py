@@ -15,11 +15,11 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
-import rasterio
 from rasterio.enums import Resampling
 from rasterio.errors import NotGeoreferencedWarning
 
 from ipstudio.core.types import Raster
+from ipstudio.io.raster_io import open_raster
 from ipstudio.io.sensors import BandFile, SensorSpec, find_band_file
 
 __all__ = ["detect_sensor", "discover_products", "read_overview", "scene_overview"]
@@ -55,7 +55,7 @@ def read_overview(
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", NotGeoreferencedWarning)
         for index, path in enumerate(paths):
-            with rasterio.open(path) as src:
+            with open_raster(path) as src:
                 factor = max(1.0, max(src.height, src.width) / max_size)
                 out_h = max(1, math.ceil(src.height / factor))
                 out_w = max(1, math.ceil(src.width / factor))

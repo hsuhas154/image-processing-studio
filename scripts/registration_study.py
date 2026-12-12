@@ -55,6 +55,7 @@ from ipstudio.features.registration import (
     refined_phase_correlation,
     resample_to_grid,
 )
+from ipstudio.io.raster_io import open_raster
 from ipstudio.io.rpc import RpcOrtho
 from ipstudio.io.samples import available_tiles
 from ipstudio.io.sensors import find_band_file, load_sensors
@@ -78,7 +79,7 @@ AGREEMENT_PX, AGREEMENT_M = 0.5, 2.0
 NODATA_SHARE = 0.02
 #: Phase 3 MTF-fit shifts (dx, dy) of the coarse grid, metres (``scripts/measure_mtf.py``).
 #: A coarse pixel at (x, y) shows the ground at (x + dx, y + dy): content displaced by -(dx, dy).
-PHASE3_SHIFTS = {"sentinel2": (-1.9, 7.5), "landsat8": (-0.8, -4.2)}
+PHASE3_SHIFTS = {"sentinel2": (-1.1, 6.7), "landsat8": (-0.1, -5.0)}
 
 
 def output_dir(study: str) -> Path:
@@ -157,7 +158,7 @@ def pan_ms_study(out: Path) -> None:
 
 def spot_window(x0: float, y0: float, side: float) -> tuple[np.ndarray, Grid]:
     """SPOT 6 PAN with top-left corner near ``(x0, y0)`` (metres), and its grid."""
-    with rasterio.open(next(RAW.glob(SPOT_PAN))) as pan:
+    with open_raster(next(RAW.glob(SPOT_PAN))) as pan:
         grid = Grid.from_affine(pan.transform)
         col, row = int((x0 - grid.x0) / grid.pixel), int((grid.y0 - y0) / grid.pixel)
         size = int(np.ceil(side / grid.pixel))
@@ -178,7 +179,7 @@ def sensor_window(sensor: str, cx: float, cy: float, side: float) -> tuple[np.nd
         files = [spec.pan]
     stack = []
     for band_file in files:
-        with rasterio.open(find_band_file(product, band_file)) as src:
+        with open_raster(find_band_file(product, band_file)) as src:
             grid = Grid.from_affine(src.transform)
             n = int(side / grid.pixel)
             col = int((cx - side / 2 - grid.x0) / grid.pixel)
@@ -244,7 +245,7 @@ def cross_window(job: tuple) -> list[dict]:
 
 def spot_valid_mask(factor: int = 32) -> tuple[np.ndarray, Grid]:
     """SPOT 6 PAN pixels with data, on a grid ``factor`` times coarser (the scene is tilted)."""
-    with rasterio.open(next(RAW.glob(SPOT_PAN))) as pan:
+    with open_raster(next(RAW.glob(SPOT_PAN))) as pan:
         overview = pan.read(1, out_shape=(pan.height // factor, pan.width // factor))
         grid = Grid.from_affine(pan.transform)
     return overview > 0, Grid(grid.x0, grid.y0, grid.pixel * pan.width / overview.shape[1])
@@ -285,7 +286,7 @@ def window_centres(
 
 
 def cross_sensor_study(out: Path, windows: int, workers: int) -> None:
-    with rasterio.open(next(RAW.glob(SPOT_PAN))) as pan:
+    with open_raster(next(RAW.glob(SPOT_PAN))) as pan:
         spot = tuple(pan.bounds)
     # Pléiades Neo overlaps the northern part of the SPOT scene (from its RPC footprint).
     pneo = (max(spot[0], 659900.0), max(spot[1], 4826200.0), spot[2], min(spot[3], 4837400.0))

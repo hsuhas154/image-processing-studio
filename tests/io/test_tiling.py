@@ -17,7 +17,7 @@ from ipstudio.io.tiling import (
 
 X0, Y0 = 657069.0, 4837557.0
 MS_T = Affine(6.0, 0, X0, 0, -6.0, Y0)
-# SPOT 6 layout: PAN origin shifted by 1.5 PAN pixels, so MS and PAN pixel centres coincide.
+# PAN origin shifted by 1.5 PAN pixels, so MS and PAN pixel centres coincide (as in Pleiades Neo).
 PAN_T = Affine(1.5, 0, X0 + 2.25, 0, -1.5, Y0 - 2.25)
 
 SENSOR = SensorSpec(

@@ -29,6 +29,7 @@ __all__ = [
     "RasterInfo",
     "describe_raster",
     "geotiff_bytes",
+    "open_raster",
     "read_raster",
     "read_raster_bytes",
     "write_geotiff",
@@ -64,7 +65,7 @@ class RasterInfo:
 def describe_raster(path: str | Path) -> RasterInfo:
     """Read the header of a raster file."""
     path = Path(path)
-    with _open(path) as src:
+    with open_raster(path) as src:
         return RasterInfo(
             path=path,
             width=src.width,
@@ -108,7 +109,7 @@ def read_raster(
         Single-band rasters are returned as ``(H, W)``.
     """
     path = Path(path)
-    with _open(path) as src:
+    with open_raster(path) as src:
         indexes = list(bands) if bands is not None else list(range(1, src.count + 1))
         rio_window = None
         transform = src.transform
@@ -206,13 +207,26 @@ def write_geotiff(
     return path
 
 
-def _open(path: Path) -> Any:
+def open_raster(path: str | Path) -> Any:
+    """Open a raster for reading, with the position its product states.
+
+    A JPEG 2000 file holds its position inside, and Airbus also delivers it as a world file
+    (``.J2W``). In SPOT 6 orthos the two disagree: the position inside is the corner of the
+    first pixel, but the format defines it as the pixel's centre, so GDAL shifts each image by
+    half of its own pixel (PAN 0.75 m, MS 3 m: 2.25 m between them). The world file, the extent
+    in the DIMAP metadata and the image content all agree on the corner. The world file is
+    therefore preferred; files without one are read as before.
+    """
+    path = Path(path)
     if not path.is_file():
         raise FileNotFoundError(f"Raster not found: {path}")
+    options = {}
+    if path.suffix.lower() == ".jp2":
+        options["GEOREF_SOURCES"] = "WORLDFILE,PAM,INTERNAL"
     with warnings.catch_warnings():
         # Sensor-geometry products (no CRS) are valid inputs here; the warning is noise.
         warnings.simplefilter("ignore", NotGeoreferencedWarning)
-        return rasterio.open(path)
+        return rasterio.open(path, **options)
 
 
 def _to_rio_window(window: PixelWindow, height: int, width: int) -> Window:

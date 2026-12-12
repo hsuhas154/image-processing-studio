@@ -33,7 +33,7 @@ from ipstudio.core.blocks import (
 )
 from ipstudio.core.execution import execute
 from ipstudio.core.planning import ExecutionPlan, MemoryPolicy, load_memory_policy, plan_execution
-from ipstudio.io.raster_io import describe_raster
+from ipstudio.io.raster_io import describe_raster, open_raster
 
 __all__ = ["GeoTiffSink", "RasterSource", "process_raster", "reduce_raster"]
 
@@ -122,9 +122,7 @@ class RasterSource:
     def _datasets(self) -> list[Any]:
         datasets = getattr(self._local, "datasets", None)
         if datasets is None:
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", NotGeoreferencedWarning)
-                datasets = [rasterio.open(p) for p in self.paths]
+            datasets = [open_raster(p) for p in self.paths]
             self._local.datasets = datasets
             with self._lock:
                 self._opened.extend(datasets)
