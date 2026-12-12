@@ -1,7 +1,7 @@
 """Building blocks shared by the processing pages (Frequency Domain, Spatial Domain).
 
-* :class:`Selection` and :func:`choose_component`: which image (or tile-pair component) to
-  process, with a key that identifies it in caches.
+* :class:`Selection`, :func:`component_options` and :func:`choose_component`: which image (or
+  tile-pair component) to process, with a key that identifies it in caches.
 * :func:`run`: plan and execute a block operation under the shared memory policy, caching one
   result at a time across pages (a full-size result can be large; the planner budgets for one).
 * :func:`difference_image` and :func:`show_downloads`: the change panel and the save buttons.
@@ -23,33 +23,64 @@ from ipstudio.io.image_io import encode_image
 from ipstudio.io.tiling import TilePair
 from ipstudio.visualization.display import to_uint8
 
-__all__ = ["Selection", "choose_component", "difference_image", "run", "show_downloads"]
+__all__ = [
+    "Selection",
+    "choose_component",
+    "component_options",
+    "difference_image",
+    "run",
+    "show_downloads",
+]
+
+
+TRUE_COLOUR = ("red", "green", "blue")
 
 
 @dataclass(frozen=True)
 class Selection:
     """The image to process and a key identifying it.
 
-    ``ms_band`` names the MS band when a single band of a tile pair's MS image was chosen.
+    ``ms_band`` names the MS band when a single band of a tile pair's MS image was chosen;
+    ``on_ms_grid`` tells an MS component from one on the PAN's finer grid.
     """
 
     key: str
     raster: Raster
     ms_band: str | None = None
+    on_ms_grid: bool = False
+
+
+def component_options(pair: TilePair, label: str = "") -> dict[str, Selection]:
+    """Every component of a tile pair by its menu name: PAN, single bands and true colour.
+
+    A sensor without a PAN band (Sentinel-2) keeps the high-resolution bands its synthetic PAN
+    was made from apart from the MS image. They are offered too, named by their pixel size, and
+    give the true colour that the MS bands lack.
+    """
+    options = {"PAN": Selection(f"{label}|PAN", pair.pan)}
+
+    def add(name: str, raster: Raster, **where) -> None:
+        options[name] = Selection(f"{label}|{name}", raster, **where)
+
+    colour = f"({', '.join(TRUE_COLOUR)})"
+    high = pair.hr_bands
+    if high is not None:
+        size = f"{high.transform.a:g} m" if high.crs and high.transform else "High-resolution"
+        if set(TRUE_COLOUR) <= set(high.band_names):
+            add(f"{size} true colour {colour}", high.select(TRUE_COLOUR))
+        for name in high.band_names:
+            add(f"{size} band: {name}", high.select([name]))
+    for name in pair.ms.band_names:
+        add(f"MS band: {name}", pair.ms.select([name]), ms_band=name, on_ms_grid=True)
+    if set(TRUE_COLOUR) <= set(pair.ms.band_names):
+        add(f"MS true colour {colour}", pair.ms.select(TRUE_COLOUR), on_ms_grid=True)
+    return options
 
 
 def choose_component(pair: TilePair, label: str) -> Selection:
-    """Let the user pick PAN, one MS band or an MS composite from a tile pair."""
-    options = {"PAN": pair.pan}
-    ms = pair.ms
-    for name in ms.band_names:
-        options[f"MS band: {name}"] = ms.select([name])
-    if {"red", "green", "blue"} <= set(ms.band_names):
-        options["MS true colour (red, green, blue)"] = ms.select(["red", "green", "blue"])
-    choice = st.sidebar.selectbox("Component", list(options))
-    prefix = "MS band: "
-    band = choice.removeprefix(prefix) if choice.startswith(prefix) else None
-    return Selection(f"{label}|{choice}", options[choice], band)
+    """Let the user pick one of the pair's components (:func:`component_options`)."""
+    options = component_options(pair, label)
+    return options[st.sidebar.selectbox("Component", list(options))]
 
 
 @st.cache_resource(max_entries=1, show_spinner="Processing...")
