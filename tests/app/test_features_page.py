@@ -193,3 +193,9 @@ def test_simulated_restoration_labels_its_input_as_degraded():
     assert not app.exception
     html = " ".join(str(h.proto) for h in app.get("html"))
     assert "Degraded, 1:1" in html and "Original, 1:1" not in html
+    assert "one band at a time" not in _captions(app)  # the PAN has only one
+    _widget(app, "selectbox", "Tile pair").select(TILES["sentinel2_l1c"]).run()
+    _widget(app, "selectbox", "Component").select("10 m true colour (red, green, blue)").run()
+    assert "one band at a time, now red" in _captions(app)
+    _widget(app, "selectbox", "Band").select("blue").run()
+    assert "one band at a time, now blue" in _captions(app)

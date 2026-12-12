@@ -187,6 +187,12 @@ def _simulate(selection: Selection, policy, max_side: int) -> None:
     band_name = sb.selectbox("Band", names) if len(names) > 1 else names[0]
     data = raster.data if raster.n_bands == 1 else raster.select([band_name]).data
     data = np.asarray(data, dtype=np.float64)
+    if len(names) > 1:
+        st.caption(
+            f"The simulation runs on one band at a time, now {band_name}, so its images are grey: "
+            "each band has its own noise and scores. Choose another under Band. Sharpening a "
+            "real image processes all bands and shows them in colour."
+        )
     side = sb.select_slider("Region (pixels)", [256, 512, 1024, 2048], value=512)
     truth = _central(data, side)
     sb.subheader("Degradation")
