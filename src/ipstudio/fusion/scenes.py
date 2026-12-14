@@ -1,0 +1,244 @@
+"""Pan-sharpening whole scenes block by block, in bounded memory.
+
+The methods of :mod:`ipstudio.fusion.pansharpening` need three things at every PAN pixel: the PAN,
+its smooth version and the interpolated MS bands. :class:`PanMsSource` serves exactly those for
+any window of a delivered product, reading just the PAN and MS pixels they depend on, so a window
+comes out the same whether it is read alone or as part of the whole scene. Sharpening is then an
+ordinary block operation, planned and run by the shared engine (:mod:`ipstudio.core.execution`).
+
+Two quantities describe the scene as a whole and are measured first, on a sample: the blur between
+PAN and MS (:func:`measure_blur`) and the band statistics (:func:`sample_statistics`). They are
+then fixed, so no seams appear between blocks.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+from affine import Affine
+
+from ipstudio.core.blocks import BlockOperation, MemoryModel
+from ipstudio.core.statistics import MomentsAccumulator
+from ipstudio.fusion.atrous import levels_for_ratio
+from ipstudio.fusion.pansharpening import METHODS, Prepared, Statistics, apply_method
+from ipstudio.fusion.resolution import (
+    TRUNCATE,
+    Geometry,
+    degrade_to_ms,
+    estimate_blur,
+    upsample_to_pan,
+)
+from ipstudio.io.block_io import RasterSource
+from ipstudio.io.metadata import resolve_radiometry
+from ipstudio.io.sensors import SensorSpec, find_band_file
+from ipstudio.io.tiling import ms_center_offset
+
+__all__ = ["PanMsSource", "measure_blur", "sample_statistics", "sharpening_operation"]
+
+Window = tuple[int, int, int, int]
+#: Reflectance is stored in integer files multiplied by this.
+REFLECTANCE_SCALE = 10_000.0
+
+
+class PanMsSource:
+    """PAN, smooth PAN and interpolated MS reflectances of a product, on the PAN grid.
+
+    ``read`` returns ``(h, w, 2 + bands)`` arrays, all zero where either image has no data. The
+    scene is limited to the MS pixels whose whole PAN block was delivered.
+    """
+
+    nodata = 0.0
+
+    def __init__(
+        self,
+        pan: RasterSource,
+        ms: RasterSource,
+        ratio: int,
+        *,
+        pan_radiometry: Sequence[tuple[float, float]] | None = None,
+        ms_radiometry: Sequence[tuple[float, float]] | None = None,
+        nodata: float | None = None,
+        sigma: float = 1.0,
+    ) -> None:
+        self.pan, self.ms, self.file_nodata = pan, ms, nodata
+        self._pan_scale = np.array(pan_radiometry or [(1.0, 0.0)] * pan.n_bands).T
+        self._ms_scale = np.array(ms_radiometry or [(1.0, 0.0)] * ms.n_bands).T
+        # PAN pixel at the corner of MS pixel (0, 0), rounded to a whole pixel.
+        col, row = ~pan.transform * (ms.transform * (0, 0))
+        corner = (math.floor(row + 0.5), math.floor(col + 0.5))
+        first = [max(0, math.ceil(-c / ratio)) for c in corner]
+        last = [min(ms.shape[a], (pan.shape[a] - corner[a]) // ratio) for a in (0, 1)]
+        if last[0] - first[0] < 8 or last[1] - first[1] < 8:
+            raise ValueError("The PAN and MS images have almost no ground in common.")
+        self._ms_start = tuple(first)
+        self.ms_shape = (last[0] - first[0], last[1] - first[1])
+        self._pan_start = tuple(corner[a] + ratio * first[a] for a in (0, 1))
+        self.shape = (self.ms_shape[0] * ratio, self.ms_shape[1] * ratio)
+        self.n_bands = ms.n_bands + 2
+        self.band_names = ms.band_names
+        self.crs = pan.crs
+        self.transform = pan.transform * Affine.translation(self._pan_start[1], self._pan_start[0])
+        ms_transform = ms.transform * Affine.translation(first[1], first[0])
+        offset = ms_center_offset(self.transform, ms_transform, ratio)
+        self.geometry = Geometry(ratio, offset, sigma)
+
+    @classmethod
+    def open(cls, product_dir: str | Path, sensor: SensorSpec) -> PanMsSource:
+        """Open a delivered product (a synthetic PAN is averaged from its bands on the fly)."""
+        radiometry = resolve_radiometry(product_dir, sensor)
+
+        def source(files) -> RasterSource:
+            names = [band for f in files for band in f.bands]
+            return RasterSource([find_band_file(product_dir, f) for f in files], band_names=names)
+
+        def scale(raster: RasterSource) -> list[tuple[float, float]]:
+            return [(radiometry[b].gain, radiometry[b].offset) for b in raster.band_names]
+
+        pan, ms = source(sensor.high_res_files), source(sensor.ms)
+        return cls(
+            pan,
+            ms,
+            sensor.ratio,
+            pan_radiometry=scale(pan),
+            ms_radiometry=scale(ms),
+            nodata=sensor.nodata,
+        )
+
+    def set_blur(self, sigma: float) -> None:
+        """Fix the blur between PAN and MS (PAN pixels)."""
+        self.geometry = replace(self.geometry, sigma=sigma)
+
+    def read_pan(self, window: Window) -> tuple[np.ndarray, np.ndarray]:
+        """PAN reflectance in a window of the common scene, and where it has data."""
+        row, col, height, width = window
+        at = (row + self._pan_start[0], col + self._pan_start[1], height, width)
+        data = np.atleast_3d(self.pan.read(at))
+        valid = np.ones(data.shape[:2], dtype=bool)
+        if self.file_nodata is not None:
+            valid = ~np.any(data == self.file_nodata, axis=2)
+        return (data * self._pan_scale[0] + self._pan_scale[1]).mean(axis=2), valid
+
+    def read_ms(self, window: Window) -> tuple[np.ndarray, np.ndarray]:
+        """MS reflectances in a window of the common scene (MS pixels), and where they are."""
+        row, col, height, width = window
+        at = (row + self._ms_start[0], col + self._ms_start[1], height, width)
+        data = np.atleast_3d(self.ms.read(at))
+        valid = np.ones(data.shape[:2], dtype=bool)
+        if self.file_nodata is not None:
+            valid = ~np.all(data == self.file_nodata, axis=2)
+        return data * self._ms_scale[0] + self._ms_scale[1], valid
+
+    def read(self, window: Window) -> np.ndarray:
+        """Return every channel for a window of the PAN grid."""
+        ratio = self.geometry.ratio
+        starts, sizes = window[:2], window[2:]
+        # MS pixels the interpolation reads, then PAN pixels those are degraded from. Cut off at
+        # the scene's borders only, where the resampling mirrors.
+        low = [max(0, s // ratio - 3) for s in starts]
+        high = [
+            min(limit, (s + n - 1) // ratio + 4)
+            for s, n, limit in zip(starts, sizes, self.ms_shape, strict=True)
+        ]
+        reach = math.ceil(TRUNCATE * self.geometry.sigma) + ratio + 2
+        pan_low = [max(0, ratio * a - reach) for a in low]
+        pan_high = [min(n, ratio * b + reach) for n, b in zip(self.shape, high, strict=True)]
+
+        ms_window = (low[0], low[1], high[0] - low[0], high[1] - low[1])
+        bands, ms_valid = self.read_ms(ms_window)
+        pan_window = (pan_low[0], pan_low[1], pan_high[0] - pan_low[0], pan_high[1] - pan_low[1])
+        pan, pan_valid = self.read_pan(pan_window)
+
+        smooth = degrade_to_ms(
+            pan,
+            self.geometry,
+            ms_window[2:],
+            origin=(pan_low[0] - ratio * low[0], pan_low[1] - ratio * low[1]),
+        )
+        origin = (starts[0] - ratio * low[0], starts[1] - ratio * low[1])
+        channels = [smooth[:, :, None], bands, ms_valid[:, :, None].astype(np.float64)]
+        raised = upsample_to_pan(
+            np.concatenate(channels, axis=2), self.geometry, sizes, origin=origin
+        )
+        cut = tuple(slice(s - a, s - a + n) for s, a, n in zip(starts, pan_low, sizes, strict=True))
+        stack = np.dstack([pan[cut], raised[:, :, :-1]])
+        # An interpolated value is valid when no missing MS pixel took part in it.
+        stack[~pan_valid[cut] | (np.abs(raised[:, :, -1] - 1.0) > 1e-9)] = 0.0
+        return stack
+
+    def close(self) -> None:
+        """Close the files."""
+        self.pan.close()
+        self.ms.close()
+
+    def __enter__(self) -> PanMsSource:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+
+def _spread_windows(shape: tuple[int, int], side: int, count: int) -> list[Window]:
+    """About ``count`` windows on a regular grid over the scene."""
+    side = min(side, *shape)
+    per_axis = max(1, round(math.sqrt(count)))
+    rows, cols = (np.linspace(0, s - side, per_axis + 2).astype(int)[1:-1] for s in shape)
+    return [(int(r), int(c), side, side) for r in rows for c in cols]
+
+
+def measure_blur(source: PanMsSource, *, side: int = 256, count: int = 9) -> float:
+    """Median blur between PAN and MS over windows of ``side`` MS pixels, without missing data."""
+    ratio, found = source.geometry.ratio, []
+    for row, col, height, width in _spread_windows(source.ms_shape, side, count):
+        bands, valid = source.read_ms((row, col, height, width))
+        if not valid.all():
+            continue
+        pan, pan_valid = source.read_pan((row * ratio, col * ratio, height * ratio, width * ratio))
+        if pan_valid.all():
+            estimate = estimate_blur(pan, bands, ratio, source.geometry.offset)
+            if not estimate.at_limit:
+                found.append(estimate.sigma)
+    if not found:
+        raise ValueError("No window of the scene determines the blur between PAN and MS.")
+    return float(np.median(found))
+
+
+def sample_statistics(source: PanMsSource, *, side: int = 512, count: int = 36) -> Statistics:
+    """Band statistics from blocks spread over the scene (missing data left out)."""
+    moments = MomentsAccumulator(source.n_bands, nodata=source.nodata)
+    for window in _spread_windows(source.shape, side, count):
+        moments.update(source.read(window))
+    if moments.count == 0:
+        raise ValueError("The sampled blocks hold no data.")
+    return Statistics(moments.mean, moments.covariance)
+
+
+def sharpening_operation(
+    method: str,
+    statistics: Statistics,
+    ratio: int,
+    *,
+    strength: float = 1.0,
+    scale: float = 1.0,
+) -> BlockOperation:
+    """Build the block operation that sharpens the stacks of a :class:`PanMsSource`.
+
+    ``scale`` multiplies the reflectances. With a scale above 1 (integer files) results are kept
+    at 1 or more, because 0 marks missing data.
+    """
+    if method not in METHODS:
+        raise ValueError(f"method must be one of {list(METHODS)}; got {method!r}.")
+    halo = 0
+    if method.startswith(("A trous", "PCA + a trous")):
+        halo = 2 * (2 ** levels_for_ratio(ratio) - 1)
+    elif method.startswith("DWT"):
+        halo = 16 * ratio  # a multiple of the decimation, so every block shares one grid
+
+    def run(stack: np.ndarray) -> np.ndarray:
+        fused = apply_method(method, Prepared.from_stack(stack), statistics, ratio, strength)
+        return np.maximum(fused * scale, 1.0) if scale > 1 else fused * scale
+
+    return BlockOperation(run, halo, name=method, memory=MemoryModel(per_band=24.0, work=48.0))
