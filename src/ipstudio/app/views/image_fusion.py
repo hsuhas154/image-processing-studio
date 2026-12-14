@@ -109,9 +109,10 @@ def _focus_pair(source: ImageSource) -> Pair | None:
     scene = _central(np.asarray(selection.raster.data, dtype=np.float64), side)
     low, high = percentile_limits(scene)
     sigma = noise / 100.0 * float(np.max(high - low))
+    name = selection.key.replace("|", ", ")
     made = multifocus_pair(scene, blur=blur, layout=layout, noise=sigma)
     st.caption(
-        f"{selection.key}: central {scene.shape[1]} x {scene.shape[0]} pixels, made into two "
+        f"{name}: central {scene.shape[1]} x {scene.shape[0]} pixels, made into two "
         f"images. Each is sharp where the other is blurred by {blur:g} px"
         + (f", with independent noise of {sigma:.1f} added to both." if noise else ".")
     )
@@ -306,7 +307,10 @@ def _comparison(pair: Pair, results: dict[str, np.ndarray], method: str, levels:
         hide_index=True,
         column_config={c: st.column_config.NumberColumn(format=f) for c, f in formats.items()},
     )
-    st.caption(
-        f"Wavelet methods use {levels} levels. The energy window is the best one for each "
-        "transform, except for the method shown, which uses the one set in the sidebar."
+    note = (
+        f"Wavelet methods use {levels} level{'s' if levels > 1 else ''}. The energy rules use the "
+        "window that is best on average for each transform"
     )
+    if rule_of(method) == "energy":
+        note += ", except the method shown, which uses the one set in the sidebar"
+    st.caption(note + ".")

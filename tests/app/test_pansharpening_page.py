@@ -79,6 +79,16 @@ def test_every_method_and_strength():
     _widget(app, "selectbox", "Method").select("PCA").run()
     _widget(app, "slider", "Strength of the detail").set_value(0.0).run()
     assert not app.exception and not any(m.delta for m in app.metric)
+    # The table is for strength 1, so no row is the one in the pictures.
+    assert not any("(shown)" in m for m in app.dataframe[0].value["method"])
+
+
+def test_composites_of_invisible_bands_say_what_they_show():
+    app = AppTest.from_string(PAIR, default_timeout=120).run()
+    notes = [c.value for c in app.caption if "not natural colours" in c.value]
+    assert len(notes) == 1 and "red shows nir, green red and blue green" in notes[0]
+    _widget(app, "selectbox", "Show as").select("Band: red").run()
+    assert not any("not natural colours" in c.value for c in app.caption)
 
 
 def test_an_upload_is_not_a_pair():

@@ -51,6 +51,7 @@ def test_focus_pair_of_an_upload_scores_every_method():
         assert ("Levels" in labels) == ("," in method)
         assert ("Energy window (coefficients)" in labels) == method.endswith("energy")
         assert f"{method} (shown)" in list(app.dataframe[0].value["method"])
+        assert ("set in the sidebar" in app.caption[-1].value) == method.endswith("energy")
 
 
 def test_two_bands_of_an_upload():

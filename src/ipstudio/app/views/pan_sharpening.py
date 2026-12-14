@@ -45,7 +45,15 @@ COMPOSITES = {
     "True colour": ("red", "green", "blue"),
     "False colour (vegetation red)": ("nir", "red", "green"),
     "Short-wave infrared": ("swir1", "nir", "red"),
-    "Short-wave infrared, narrow NIR, red edge": ("swir1", "nir_narrow", "red_edge1"),
+    "Infrared (no true colour)": ("swir1", "nir_narrow", "red_edge1"),
+}
+#: What the colours of the composites that use invisible bands stand for.
+MEANINGS = {
+    "False colour (vegetation red)": "Vegetation reflects near infrared strongly, so it is red.",
+    "Short-wave infrared": "Vegetation is green; buildings and bare ground are magenta.",
+    "Infrared (no true colour)": "Vegetation is green; buildings and bare ground are magenta. "
+    "Sentinel-2's visible bands already have 10 m pixels: they are part of the PAN used here, and "
+    "only its 20 m bands, all beyond visible red, need sharpening.",
 }
 NDVI = "NDVI"
 #: Methods scored at once; each holds a few copies of the sharpened tile.
@@ -107,7 +115,7 @@ def render() -> None:
     _headline(scene, fused, plain, reduced)
     _pictures(scene, fused, plain, method, display, reduced)
     _zoom(scene, fused, plain, method, display, reduced)
-    _comparison(source.label, scene, method)
+    _comparison(source.label, scene, method if strength == 1 else None)
     _downloads(source.tile_pair, scene, fused, plain, display, reduced)
 
 
@@ -278,17 +286,19 @@ def _pictures(
         )
     else:
         change = (fused - plain).mean(axis=2)
-        scale = float(np.percentile(np.abs(change), 99)) or 1.0
-        panels.append(
-            (
-                f"Detail added, mean of the bands (mid-grey 0; black and white ±{scale:.3f})",
-                _signed(change, scale),
-            )
-        )
+        scale = float(np.percentile(np.abs(change), 99))
+        about = f"mid-grey 0; black and white ±{scale:.3f}" if scale > 0 else "none"
+        panels.append((f"Detail added, mean of the bands ({about})", _signed(change, scale or 1.0)))
     for col, (caption, image) in zip(st.columns(len(panels)), panels, strict=True):
         col.image(image, caption=caption, clamp=True, width="stretch")
     if display == NDVI:
         st.caption("NDVI from red (-1) through yellow (0) to green (+1), on one fixed scale.")
+    elif display in MEANINGS:
+        red, green, blue = COMPOSITES[display]
+        st.caption(
+            f"These are not natural colours: red shows {red}, green {green} and blue {blue}, each "
+            f"stretched to its own range. {MEANINGS[display]}"
+        )
 
 
 def _zoom(
@@ -341,11 +351,14 @@ def _snap(value: int, step: int) -> int:
     return value - value % step
 
 
-def _comparison(label: str, scene: Scene, method: str) -> None:
-    """Score every method on this tile, at both scales."""
+def _comparison(label: str, scene: Scene, shown: str | None) -> None:
+    """Score every method on this tile, at both scales.
+
+    ``shown`` marks the row that matches the pictures; none does at a strength other than 1.
+    """
     st.subheader("All methods on this tile")
     table = _score_all(label, scene).copy()
-    table["method"] = [m + (" (shown)" if m == method else "") for m in table["method"]]
+    table["method"] = [m + (" (shown)" if m == shown else "") for m in table["method"]]
     reduced = ["method", "ERGAS", "SAM", "Q", "sCC", "PSNR", "SSIM", "NDVI error"]
     full = ["method", "QNR", "detail", "consistency", "D_lambda", "D_s"]
     if table["NDVI error"].isna().all():
@@ -378,7 +391,7 @@ def _comparison(label: str, scene: Scene, method: str) -> None:
         )
     st.caption(
         "Every method at strength 1. Low marks the scores where a small value is good; for the "
-        "others 1 is best (PSNR: higher). Interpolated MS scores well on QNR because it changes "
+        "others 1 is best (PSNR: higher). Interpolated MS can score well on QNR by changing "
         "nothing, so QNR only means something next to the detail."
     )
 
