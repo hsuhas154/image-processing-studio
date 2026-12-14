@@ -2,23 +2,16 @@ import numpy as np
 import pytest
 
 from ipstudio.evaluation.image_quality import psnr
+from ipstudio.fusion.methods import METHODS, fuse
 from ipstudio.fusion.pairs import multifocus_pair, region_mask
-from ipstudio.fusion.pca_fusion import fuse_average, fuse_pca, pca_weights
+from ipstudio.fusion.pca_fusion import fuse_average, pca_weights
 from ipstudio.fusion.wavelet_fusion import (
-    RULES,
     fuse_atrous,
     fuse_dwt,
     selection_maps,
     shift_sensitivity,
 )
 from ipstudio.spatial.filters import gaussian_blur
-
-METHODS = {
-    "average": fuse_average,
-    "pca": fuse_pca,
-    **{f"atrous {r}": lambda i, r=r: fuse_atrous(i, rule=r) for r in RULES},
-    **{f"dwt {r}": lambda i, r=r: fuse_dwt(i, rule=r) for r in RULES},
-}
 
 
 @pytest.fixture
@@ -32,17 +25,17 @@ def scene(rng):
 @pytest.mark.parametrize("bands", [None, 3])
 def test_fusing_an_image_with_itself_returns_it(scene, name, bands):
     image = scene if bands is None else np.stack([scene * k for k in (1.0, 0.5, 2.0)], axis=2)
-    np.testing.assert_allclose(METHODS[name]([image, image]), image, rtol=1e-9)
+    np.testing.assert_allclose(fuse([image, image], name), image, rtol=1e-9)
 
 
 def test_wavelet_fusion_beats_averaging_and_both_inputs(scene):
     pair = multifocus_pair(scene, blur=2.0)
-    score = {name: psnr(pair.truth, fuse(pair.images)) for name, fuse in METHODS.items()}
+    score = {name: psnr(pair.truth, fuse(pair.images, name)) for name in METHODS}
     inputs = max(psnr(pair.truth, image) for image in pair.images)
     assert score["average"] > inputs
-    for name in ("atrous energy", "dwt energy", "atrous max", "dwt max"):
+    for name in METHODS[2:]:
         assert score[name] > score["average"] + 3, name
-    assert score["atrous energy"] > score["dwt energy"]
+    assert score["a trous, energy"] > score["DWT, energy"]
 
 
 def test_pca_weights(rng):
@@ -103,3 +96,13 @@ def test_multifocus_pair_is_complementary(scene):
     assert (noisy.first - pair.first).std() == pytest.approx(5.0, rel=0.05)
     with pytest.raises(ValueError):
         region_mask((32, 32), "stripes")
+
+
+def test_methods_by_name_apply_their_settings(scene):
+    pair = multifocus_pair(scene, blur=2.0)
+    by_name = fuse(pair.images, "a trous, energy", levels=2, window=7)
+    np.testing.assert_array_equal(by_name, fuse_atrous(pair.images, levels=2, window=7))
+    default = fuse(pair.images, "DWT, energy")
+    np.testing.assert_array_equal(default, fuse_dwt(pair.images, levels=4, window=3))
+    with pytest.raises(ValueError):
+        fuse(pair.images, "best")
