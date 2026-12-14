@@ -4,6 +4,7 @@ from affine import Affine
 
 from ipstudio.core.blocks import ArraySink, process_blocks
 from ipstudio.core.types import Raster
+from ipstudio.features.alignment import align_bands
 from ipstudio.fusion.pansharpening import METHODS, Statistics, apply_method, prepare
 from ipstudio.fusion.resolution import Geometry, degrade_to_ms
 from ipstudio.fusion.scenes import (
@@ -97,6 +98,17 @@ def test_missing_data_stays_missing_and_does_not_spread(tmp_path, pair):
     assert missing[:40].all() and missing[:, :20].all()
     assert not missing[52:, 21:].any() and sink.result[60:, 40:].min() >= 1
     assert sink.result[60:, 40:].mean() == pytest.approx(ms[15:, 10:].mean(), rel=0.05)
+
+
+def test_shifted_bands_are_moved_back_the_same_in_any_window(tmp_path, pair):
+    pan, ms = pair
+    shifts = [(0.6, -0.4), (0.0, 0.0), (0.0, 1.3)]
+    source = _source(_files(tmp_path, pan, ms), sigma=2.0)
+    source.band_shifts = shifts
+    whole = prepare(pan * 1e-4, align_bands(ms, shifts) * 1e-4, GEOMETRY).stack()
+    for window in ((0, 0, *pan.shape), (101, 37, 90, 111), (330, 250, 54, 70)):
+        r, c, h, w = window
+        np.testing.assert_allclose(source.read(window), whole[r : r + h, c : c + w], rtol=1e-9)
 
 
 def test_scene_measurements(tmp_path, pair):

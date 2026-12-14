@@ -19,19 +19,10 @@ import json
 import time
 from pathlib import Path
 
-from ipstudio.core.execution import execute
 from ipstudio.core.paths import CONFIG_DIR, PROCESSED_DIR
-from ipstudio.core.planning import load_memory_policy, plan_execution
 from ipstudio.fusion.pansharpening import METHODS
 from ipstudio.fusion.resolution import nyquist_gain
-from ipstudio.fusion.scenes import (
-    REFLECTANCE_SCALE,
-    PanMsSource,
-    measure_blur,
-    sample_statistics,
-    sharpening_operation,
-)
-from ipstudio.io.block_io import GeoTiffSink
+from ipstudio.fusion.scenes import sharpen_scene
 from ipstudio.io.sensors import load_sensors
 
 
@@ -49,61 +40,35 @@ def main() -> None:
     stem = args.method.lower().replace(", ", "_").replace(" + ", "_").replace(" ", "_")
     out = args.out or PROCESSED_DIR / "pansharpened" / f"{args.product_dir.name}_{stem}.tif"
     start = time.perf_counter()
-    with PanMsSource.open(args.product_dir, spec) as source:
-        sigma = args.sigma or measure_blur(source)
-        source.set_blur(sigma)
-        ratio = source.geometry.ratio
+
+    def started(source, plan) -> None:
+        sigma, ratio = source.geometry.sigma, source.geometry.ratio
         print(f"PAN to MS blur {sigma:.2f} px (MTF {nyquist_gain(sigma, ratio):.3f} at MS Nyquist)")
-        statistics = sample_statistics(source)
-        operation = sharpening_operation(
-            args.method, statistics, ratio, strength=args.strength, scale=REFLECTANCE_SCALE
-        )
-        channels = source.n_bands
-        # Reading a block also holds the PAN, the MS pixels and the resampling's copies.
-        plan = plan_execution(
-            source.shape,
-            channels,
-            operation,
-            load_memory_policy(),
-            read_bytes_per_pixel=8.0 * 3 * channels,
-        )
         height, width = source.shape
-        bands = len(source.band_names)
-        print(f"{height} x {width} pixels, {bands} bands: {plan.summary}")
-        began = time.perf_counter()
+        print(f"{height} x {width} pixels, {len(source.band_names)} bands: {plan.summary}")
 
-        def progress(done: int, total: int) -> None:
-            if done % max(1, total // 8) == 0 or done == total:
-                spent = time.perf_counter() - began
-                left = spent / done * (total - done)
-                print(
-                    f"  {done}/{total} blocks, {spent:.0f} s, about {left:.0f} s left", flush=True
-                )
+    began = None
 
-        with GeoTiffSink(
-            out,
-            height,
-            width,
-            bands,
-            "uint16",
-            transform=source.transform,
-            crs=source.crs,
-            nodata=source.nodata,
-            band_names=source.band_names,
-        ) as sink:
-            execute(source, operation, sink, plan, nodata=source.nodata, progress=progress)
-    record = {
-        "sensor": args.sensor,
-        "product": args.product_dir.name,
-        "method": args.method,
-        "strength": args.strength,
-        "blur_pan_px": round(sigma, 4),
-        "grid_offset_pan_px": list(source.geometry.offset),
-        "bands": list(source.band_names),
-        "reflectance_scale": REFLECTANCE_SCALE,
-        "plan": plan.as_dict(),
-        "seconds": round(time.perf_counter() - start, 1),
-    }
+    def progress(done: int, total: int) -> None:
+        nonlocal began
+        began = began or time.perf_counter()
+        if done % max(1, total // 8) == 0 or done == total:
+            spent = time.perf_counter() - began
+            left = spent / done * (total - done)
+            print(f"  {done}/{total} blocks, {spent:.0f} s, about {left:.0f} s left", flush=True)
+
+    record = {"sensor": args.sensor, "product": args.product_dir.name}
+    record |= sharpen_scene(
+        args.product_dir,
+        spec,
+        out,
+        method=args.method,
+        strength=args.strength,
+        sigma=args.sigma,
+        started=started,
+        progress=progress,
+    )
+    record["seconds"] = round(time.perf_counter() - start, 1)
     out.with_suffix(".json").write_text(json.dumps(record, indent=2), encoding="utf-8")
     print(f"wrote {out} in {record['seconds']:.0f} s")
 

@@ -14,15 +14,19 @@ then fixed, so no seams appear between blocks.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 from affine import Affine
+from scipy.ndimage import minimum_filter
 
 from ipstudio.core.blocks import BlockOperation, MemoryModel
+from ipstudio.core.execution import execute
+from ipstudio.core.planning import ExecutionPlan, load_memory_policy, plan_execution
 from ipstudio.core.statistics import MomentsAccumulator
+from ipstudio.features.alignment import align_bands, reach_of
 from ipstudio.fusion.atrous import levels_for_ratio
 from ipstudio.fusion.pansharpening import METHODS, Prepared, Statistics, apply_method
 from ipstudio.fusion.resolution import (
@@ -32,12 +36,18 @@ from ipstudio.fusion.resolution import (
     estimate_blur,
     upsample_to_pan,
 )
-from ipstudio.io.block_io import RasterSource
+from ipstudio.io.block_io import GeoTiffSink, RasterSource
 from ipstudio.io.metadata import resolve_radiometry
 from ipstudio.io.sensors import SensorSpec, find_band_file
 from ipstudio.io.tiling import ms_center_offset
 
-__all__ = ["PanMsSource", "measure_blur", "sample_statistics", "sharpening_operation"]
+__all__ = [
+    "PanMsSource",
+    "measure_blur",
+    "sample_statistics",
+    "sharpen_scene",
+    "sharpening_operation",
+]
 
 Window = tuple[int, int, int, int]
 #: Reflectance is stored in integer files multiplied by this.
@@ -85,6 +95,7 @@ class PanMsSource:
         ms_transform = ms.transform * Affine.translation(first[1], first[0])
         offset = ms_center_offset(self.transform, ms_transform, ratio)
         self.geometry = Geometry(ratio, offset, sigma)
+        self.band_shifts: list[tuple[float, float]] = [(0.0, 0.0)] * ms.n_bands
 
     @classmethod
     def open(cls, product_dir: str | Path, sensor: SensorSpec) -> PanMsSource:
@@ -125,12 +136,27 @@ class PanMsSource:
     def read_ms(self, window: Window) -> tuple[np.ndarray, np.ndarray]:
         """MS reflectances in a window of the common scene (MS pixels), and where they are."""
         row, col, height, width = window
-        at = (row + self._ms_start[0], col + self._ms_start[1], height, width)
+        pad = reach_of(self.band_shifts)
+        top, left = min(pad, row), min(pad, col)
+        bottom = min(pad, self.ms_shape[0] - row - height)
+        right = min(pad, self.ms_shape[1] - col - width)
+        at = (
+            row - top + self._ms_start[0],
+            col - left + self._ms_start[1],
+            height + top + bottom,
+            width + left + right,
+        )
         data = np.atleast_3d(self.ms.read(at))
         valid = np.ones(data.shape[:2], dtype=bool)
         if self.file_nodata is not None:
             valid = ~np.all(data == self.file_nodata, axis=2)
-        return data * self._ms_scale[0] + self._ms_scale[1], valid
+        bands = data * self._ms_scale[0] + self._ms_scale[1]
+        if pad:
+            bands = align_bands(bands, self.band_shifts)
+            # A shifted pixel mixes its neighbours: one missing value among them spoils it.
+            valid = minimum_filter(valid, size=2 * pad + 1, mode="reflect")
+        cut = (slice(top, top + height), slice(left, left + width))
+        return bands[cut], valid[cut]
 
     def read(self, window: Window) -> np.ndarray:
         """Return every channel for a window of the PAN grid."""
@@ -242,3 +268,68 @@ def sharpening_operation(
         return np.maximum(fused * scale, 1.0) if scale > 1 else fused * scale
 
     return BlockOperation(run, halo, name=method, memory=MemoryModel(per_band=24.0, work=48.0))
+
+
+def sharpen_scene(
+    product_dir: str | Path,
+    sensor: SensorSpec,
+    out: str | Path,
+    *,
+    method: str,
+    strength: float = 1.0,
+    sigma: float | None = None,
+    band_shifts: Sequence[tuple[float, float]] | None = None,
+    started: Callable[[PanMsSource, ExecutionPlan], None] | None = None,
+    progress: Callable[[int, int], None] | None = None,
+) -> dict[str, object]:
+    """Sharpen a whole delivered scene into a GeoTIFF, within the project's memory policy.
+
+    Reflectances are stored as 16-bit integers multiplied by ``REFLECTANCE_SCALE``, 0 marking
+    missing data. ``sigma`` is the blur between PAN and MS in PAN pixels (measured on the scene by
+    default); ``band_shifts`` are displacements ``(dy, dx)`` in MS pixels to undo. ``started`` is
+    told the opened source and the execution plan before the long part begins. Returns a record
+    of the run.
+    """
+    with PanMsSource.open(product_dir, sensor) as source:
+        if band_shifts is not None:
+            source.band_shifts = [(float(dy), float(dx)) for dy, dx in band_shifts]
+        source.set_blur(sigma or measure_blur(source))
+        operation = sharpening_operation(
+            method,
+            sample_statistics(source),
+            source.geometry.ratio,
+            strength=strength,
+            scale=REFLECTANCE_SCALE,
+        )
+        # Reading a block also holds the PAN, the MS pixels and the resampling's copies.
+        plan = plan_execution(
+            source.shape,
+            source.n_bands,
+            operation,
+            load_memory_policy(),
+            read_bytes_per_pixel=8.0 * 3 * source.n_bands,
+        )
+        if started:
+            started(source, plan)
+        with GeoTiffSink(
+            out,
+            *source.shape,
+            len(source.band_names),
+            "uint16",
+            transform=source.transform,
+            crs=source.crs,
+            nodata=source.nodata,
+            band_names=source.band_names,
+        ) as sink:
+            execute(source, operation, sink, plan, nodata=source.nodata, progress=progress)
+        return {
+            "method": method,
+            "strength": strength,
+            "blur_pan_px": round(source.geometry.sigma, 4),
+            "grid_offset_pan_px": list(source.geometry.offset),
+            "band_shifts_ms_px": [list(s) for s in source.band_shifts],
+            "bands": list(source.band_names),
+            "shape": list(source.shape),
+            "reflectance_scale": REFLECTANCE_SCALE,
+            "plan": plan.as_dict(),
+        }

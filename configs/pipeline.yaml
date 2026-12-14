@@ -1,0 +1,32 @@
+# The analysis-ready pipeline: python -m ipstudio.pipeline <product folder>
+# Every correction first measures whether it is needed. "auto" acts only when it is, "always"
+# acts whatever the measurement says, "never" only reports.
+
+region:
+  size: 512          # side in MS pixels
+  row: null          # corner on the MS grid; null: the centre of the scene
+  col: null
+
+corrections:
+  stripes: auto
+  deblur: auto
+  alignment: auto
+  stripe_percent: 1.0   # stripes matter above this amplitude (% of the PAN's spread)
+  shift_px: 0.2         # a band's shift matters above this (MS pixels)
+  deblur_gain_percent: 1.0   # deblurring must lower the error of sharpening by this much
+
+sharpening:
+  method: "MTF filter, regression"
+  strength: 1.0
+
+visual:
+  clip_percent: 1.0  # share of pixels cut off at either end of the display range
+  boost: 1.5         # high-boost factor A: 1 leaves the image as it is
+  cutoff: 0.15       # cycles per pixel: finer detail is boosted
+
+# Known damage for the damage-and-repair test (--damage-test).
+damage:
+  stripe_percent: 8.0              # amplitude, % of the PAN's spread
+  stripe_frequency: [0.11, 0.07]   # cycles per pixel, down and right
+  band: null                       # band to displace; null: the first one
+  shift: [0.6, -0.4]               # MS pixels, down and right
