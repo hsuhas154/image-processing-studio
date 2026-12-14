@@ -1,1 +1,1 @@
-"""Image fusion: the a trous transform (later: PCA, wavelet fusion, pan-sharpening)."""
+"""Image fusion: PCA, the a trous transform, PCA and wavelet fusion (later: pan-sharpening)."""
