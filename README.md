@@ -14,9 +14,9 @@ The emphasis is on implementing the mathematics directly rather than treating li
 black boxes.
 
 > **Status:** under active development. Available now: multi-sensor input (SPOT 6/7, Pleiades
-> Neo, Landsat 7/8/9, Sentinel-2), full-scene block processing in bounded memory, and the
-> Fourier-domain module. Spatial processing, restoration, feature extraction, fusion and
-> pan-sharpening follow.
+> Neo, Landsat 7/8/9, Sentinel-2), full-scene block processing in bounded memory, Fourier and
+> spatial filtering, restoration, features and co-registration, and image fusion.
+> Pan-sharpening and the analysis-ready pipeline follow.
 
 ## What works so far
 
@@ -33,6 +33,29 @@ black boxes.
   borders; pixels clipped in the noisy image are restored from their neighbours. Phase
   correlation for sub-pixel translation between images.
 
+**Spatial domain** (`ipstudio.spatial`)
+
+* Histogram equalization, CLAHE and histogram matching; contrast stretch, gamma, logarithm.
+* Correlation and convolution from their definitions (direct, separable, FFT); box, Gaussian,
+  median and bilateral filters, Laplacian and unsharp sharpening.
+
+**Restoration** (`ipstudio.restoration`, `ipstudio.evaluation`)
+
+* Degradation model with sensor MTFs; inverse, Wiener and constrained least-squares filters that
+  estimate the noise themselves; PSNR, SSIM and edge preservation.
+* MTF measurement from slanted edges or against a sharper reference image.
+
+**Features and co-registration** (`ipstudio.features`)
+
+* Canny, Harris, Shi-Tomasi and HOG from their definitions, with multi-band gradients; SIFT
+  (OpenCV) with its stages shown; matching and RANSAC.
+* Sub-pixel registration by phase correlation and by SIFT, within and between sensors.
+
+**Image fusion** (`ipstudio.fusion`)
+
+* PCA with an own Jacobi eigen-solver; the a trous wavelet transform.
+* Fusion by averages, PCA weights and wavelet rules, scored with and without a reference.
+
 **Full scenes** (`ipstudio.core.blocks`, `ipstudio.io.block_io`)
 
 One memory policy ([configs/processing.yaml](configs/processing.yaml): 10 GB, never more than
@@ -48,11 +71,15 @@ python scripts/filter_scene.py --product-dir data/raw/spot6_la_crau_2024 --compo
 
 Filter presets are in [configs/filters.yaml](configs/filters.yaml).
 
-**Interactive app**: Scene Browser (whole-scene previews, region selection), Data Explorer and
-Frequency Domain pages.
+**Interactive app**: Scene Browser, Data Explorer, Spatial Domain, Frequency Domain, Restoration,
+Image Fusion and Features pages.
 
-**Notebooks**: [02 Fourier transform](notebooks/02_fourier_transform.ipynb) and
-[03 Frequency filters](notebooks/03_frequency_filters.ipynb).
+**Notebooks**: [01 Image exploration](notebooks/01_image_exploration.ipynb),
+[02 Fourier transform](notebooks/02_fourier_transform.ipynb),
+[03 Frequency filters](notebooks/03_frequency_filters.ipynb),
+[04 Restoration](notebooks/04_restoration.ipynb),
+[05 Feature extraction](notebooks/05_feature_extraction.ipynb) and
+[06 Image fusion](notebooks/06_image_fusion.ipynb).
 
 ## Installation
 
