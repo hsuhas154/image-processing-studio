@@ -14,6 +14,7 @@ from ipstudio.app.views import (
     features,
     frequency_domain,
     home,
+    image_fusion,
     restoration,
     scene_browser,
     spatial_domain,
@@ -35,6 +36,7 @@ def main() -> None:
             st.Page(spatial_domain.render, title="Spatial Domain", url_path="spatial"),
             st.Page(frequency_domain.render, title="Frequency Domain", url_path="frequency"),
             st.Page(restoration.render, title="Restoration", url_path="restoration"),
+            st.Page(image_fusion.render, title="Image Fusion", url_path="fusion"),
         ],
         "Analysis": [
             st.Page(features.render, title="Features", url_path="features"),

@@ -12,8 +12,14 @@ def _restore_image_sources():
     """
     pytest.importorskip("streamlit")
     from ipstudio.app.components import select_image_source
-    from ipstudio.app.views import features, frequency_domain, restoration, spatial_domain
+    from ipstudio.app.views import (
+        features,
+        frequency_domain,
+        image_fusion,
+        restoration,
+        spatial_domain,
+    )
 
     yield
-    for view in (features, frequency_domain, restoration, spatial_domain):
+    for view in (features, frequency_domain, image_fusion, restoration, spatial_domain):
         view.select_image_source = select_image_source

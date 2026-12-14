@@ -145,4 +145,4 @@ def show_downloads(
                 "Download GeoTIFF", data=path.read_bytes, file_name=path.name, mime="image/tiff"
             )
         else:
-            st.caption("Large file: open it from the path above (for example in QGIS).")
+            st.caption("Large file: copy it from the path above.")
