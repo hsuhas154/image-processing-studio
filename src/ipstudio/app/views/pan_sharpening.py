@@ -296,8 +296,8 @@ def _pictures(
     elif display in MEANINGS:
         red, green, blue = COMPOSITES[display]
         st.caption(
-            f"These are not natural colours: red shows {red}, green {green} and blue {blue}, each "
-            f"stretched to its own range. {MEANINGS[display]}"
+            f"These are not natural colours. The band '{red}' is shown as red, '{green}' as green "
+            f"and '{blue}' as blue, each stretched to its own range. {MEANINGS[display]}"
         )
 
 

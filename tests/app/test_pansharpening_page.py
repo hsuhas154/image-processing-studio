@@ -86,7 +86,9 @@ def test_every_method_and_strength():
 def test_composites_of_invisible_bands_say_what_they_show():
     app = AppTest.from_string(PAIR, default_timeout=120).run()
     notes = [c.value for c in app.caption if "not natural colours" in c.value]
-    assert len(notes) == 1 and "red shows nir, green red and blue green" in notes[0]
+    assert (
+        len(notes) == 1 and "'nir' is shown as red, 'red' as green and 'green' as blue" in notes[0]
+    )
     _widget(app, "selectbox", "Show as").select("Band: red").run()
     assert not any("not natural colours" in c.value for c in app.caption)
 
