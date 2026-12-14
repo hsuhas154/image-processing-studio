@@ -14,6 +14,8 @@ from pathlib import Path
 
 from PIL import Image
 
+from ipstudio.pipeline.config import RegionSettings
+
 __all__ = ["publish_report", "write_index"]
 
 _COPIED = ("run.json", "scores.csv", "config.yaml")
@@ -95,8 +97,18 @@ def _row(folder: Path) -> list[str]:
     ]
 
 
+def _command(folder: Path) -> str:
+    """Return the command that makes a published run again."""
+    record = json.loads((folder / "run.json").read_text(encoding="utf-8"))
+    row, col, size, _ = record["ms_window"]
+    command = f"python -m ipstudio.pipeline data/raw/{record['product']} --window {row} {col}"
+    if size != RegionSettings().size:
+        command += f" --size {size}"
+    return command + (" --damage-test" if record.get("damage_test") else "")
+
+
 def write_index(reports_folder: Path) -> Path:
-    """Write ``README.md`` in the reports folder, with one row for each published report.
+    """Write ``README.md`` in the reports folder, with a row and a command for each report.
 
     Parameters
     ----------
@@ -116,7 +128,8 @@ def write_index(reports_folder: Path) -> Path:
         "Damaged, not corrected",
         "Damaged, corrected",
     ]
-    rows = [_row(path.parent) for path in sorted(reports_folder.glob("*/run.json"))]
+    folders = [path.parent for path in sorted(reports_folder.glob("*/run.json"))]
+    rows = [_row(folder) for folder in folders]
     lines = [
         "# Reports of the analysis-ready pipeline",
         "",
@@ -135,6 +148,15 @@ def write_index(reports_folder: Path) -> Path:
         "```bash",
         "python -m ipstudio.pipeline data/raw/<product> --window <row> <column> --damage-test",
         "```",
+        "",
+        "For example, these commands make the reports above again:",
+        "",
+        "```bash",
+        *map(_command, folders),
+        "```",
+        "",
+        "Without `--window`, the pipeline takes the middle of the scene, or a complete region "
+        "elsewhere when the middle has missing data. `--full-scene` also sharpens the whole scene.",
         "",
     ]
     index = reports_folder / "README.md"

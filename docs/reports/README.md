@@ -14,3 +14,14 @@ Each folder also holds all scores (`scores.csv`), the settings (`config.yaml`) a
 ```bash
 python -m ipstudio.pipeline data/raw/<product> --window <row> <column> --damage-test
 ```
+
+For example, these commands make the reports above again:
+
+```bash
+python -m ipstudio.pipeline data/raw/landsat8_la_crau_2024 --window 1993 4326 --damage-test
+python -m ipstudio.pipeline data/raw/pleiades_neo4_2024 --window 3584 5608 --damage-test
+python -m ipstudio.pipeline data/raw/sentinel2_l1c_la_crau_2024 --window 3153 3256 --damage-test
+python -m ipstudio.pipeline data/raw/spot6_la_crau_2024 --window 1308 1387 --damage-test
+```
+
+Without `--window`, the pipeline takes the middle of the scene, or a complete region elsewhere when the middle has missing data. `--full-scene` also sharpens the whole scene.

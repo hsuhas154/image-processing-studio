@@ -75,3 +75,5 @@ def test_the_index_takes_its_numbers_from_the_runs(tmp_path):
     window = "512 x 512 from row 10, column 20"
     assert f"| [a_2024](a/report.md) | {window} | 5.92 | 2.99 | 1.05 | 0.13 |" in text
     assert f"| [b_2024](b/report.md) | {window} | 5.92 | 2.99 | - | - |" in text
+    command = "python -m ipstudio.pipeline data/raw/{}_2024 --window 10 20"
+    assert f"{command.format('a')} --damage-test\n{command.format('b')}\n" in text
