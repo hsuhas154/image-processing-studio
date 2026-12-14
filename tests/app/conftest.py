@@ -16,10 +16,12 @@ def _restore_image_sources():
         features,
         frequency_domain,
         image_fusion,
+        pan_sharpening,
         restoration,
         spatial_domain,
     )
 
     yield
-    for view in (features, frequency_domain, image_fusion, restoration, spatial_domain):
+    pages = (features, frequency_domain, image_fusion, pan_sharpening, restoration, spatial_domain)
+    for view in pages:
         view.select_image_source = select_image_source

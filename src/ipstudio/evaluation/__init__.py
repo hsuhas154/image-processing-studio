@@ -1,4 +1,4 @@
-"""Evaluation: image-quality and fusion metrics (later: Wald's protocol, runtime)."""
+"""Evaluation: image-quality, fusion and pan-sharpening metrics, and Wald's protocol."""
 
 from ipstudio.evaluation.image_quality import (
     edge_preservation_index,
