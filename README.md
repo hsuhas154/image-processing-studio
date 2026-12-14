@@ -15,8 +15,8 @@ black boxes.
 
 > **Status:** under active development. Available now: multi-sensor input (SPOT 6/7, Pleiades
 > Neo, Landsat 7/8/9, Sentinel-2), full-scene block processing in bounded memory, Fourier and
-> spatial filtering, restoration, features and co-registration, and image fusion.
-> Pan-sharpening and the analysis-ready pipeline follow.
+> spatial filtering, restoration, features and co-registration, image fusion, and
+> pan-sharpening. The analysis-ready pipeline follows.
 
 ## What works so far
 
@@ -56,6 +56,16 @@ black boxes.
 * PCA with an own Jacobi eigen-solver; the a trous wavelet transform.
 * Fusion by averages, PCA weights and wavelet rules, scored with and without a reference.
 
+**Pan-sharpening** (`ipstudio.fusion.pansharpening`, `ipstudio.evaluation.wald`)
+
+* Ten methods in one formula: PCA, adaptive Gram-Schmidt, a trous, DWT and filters matched to the
+  sensor, with additive, regression or proportional gains.
+* The blur between the delivered PAN and MS images is measured from the images themselves, and the
+  offset between their grids is honoured.
+* Scored by Wald's protocol (ERGAS, SAM, Q, detail, NDVI error) and at full resolution (QNR,
+  detail, consistency). On ten windows per product, the matched filter with regression gains has
+  the lowest ERGAS on all four sensors.
+
 **Full scenes** (`ipstudio.core.blocks`, `ipstudio.io.block_io`)
 
 One memory policy ([configs/processing.yaml](configs/processing.yaml): 10 GB, never more than
@@ -69,17 +79,24 @@ about 2 GB of memory. For example:
 python scripts/filter_scene.py --product-dir data/raw/spot6_la_crau_2024 --component pan --preset highboost_gaussian
 ```
 
-Filter presets are in [configs/filters.yaml](configs/filters.yaml).
+Filter presets are in [configs/filters.yaml](configs/filters.yaml). Whole scenes are pan-sharpened
+the same way; the full Pleiades Neo scene (1.44 gigapixels, six bands) takes about 7.5 minutes and
+6 GB:
+
+```bash
+python scripts/pansharpen_scene.py --sensor spot6_7 --product-dir data/raw/spot6_la_crau_2024
+```
 
 **Interactive app**: Scene Browser, Data Explorer, Spatial Domain, Frequency Domain, Restoration,
-Image Fusion and Features pages.
+Image Fusion, Pan-Sharpening and Features pages.
 
 **Notebooks**: [01 Image exploration](notebooks/01_image_exploration.ipynb),
 [02 Fourier transform](notebooks/02_fourier_transform.ipynb),
 [03 Frequency filters](notebooks/03_frequency_filters.ipynb),
 [04 Restoration](notebooks/04_restoration.ipynb),
-[05 Feature extraction](notebooks/05_feature_extraction.ipynb) and
-[06 Image fusion](notebooks/06_image_fusion.ipynb).
+[05 Feature extraction](notebooks/05_feature_extraction.ipynb),
+[06 Image fusion](notebooks/06_image_fusion.ipynb) and
+[07 Pan-sharpening](notebooks/07_pan_sharpening.ipynb).
 
 ## Installation
 
