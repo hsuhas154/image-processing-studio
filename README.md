@@ -21,7 +21,18 @@ black boxes.
 ## The analysis-ready pipeline
 
 ```bash
-python -m ipstudio.pipeline data/raw/spot6_la_crau_2024 --damage-test
+python -m ipstudio.pipeline data/raw/<product> --window <row> <column> --damage-test
+```
+
+`<product>` is the folder of any supported scene; its sensor is recognised from the files. `--window` is
+the top-left corner of the region in MS pixels; without it, the middle of the scene is used. For example,
+one command for each sensor:
+
+```bash
+python -m ipstudio.pipeline data/raw/spot6_la_crau_2024 --window 1308 1387 --damage-test
+python -m ipstudio.pipeline data/raw/pleiades_neo4_2024 --window 3584 5608 --damage-test
+python -m ipstudio.pipeline data/raw/landsat8_la_crau_2024 --window 1993 4326 --damage-test
+python -m ipstudio.pipeline data/raw/sentinel2_l1c_la_crau_2024 --window 3153 3256 --damage-test
 ```
 
 Eight stages turn a delivered product into sharp, measured reflectances: inspect, remove stripes,
