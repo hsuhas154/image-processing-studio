@@ -15,8 +15,36 @@ black boxes.
 
 > **Status:** under active development. Available now: multi-sensor input (SPOT 6/7, Pleiades
 > Neo, Landsat 7/8/9, Sentinel-2), full-scene block processing in bounded memory, Fourier and
-> spatial filtering, restoration, features and co-registration, image fusion, and
-> pan-sharpening. The analysis-ready pipeline follows.
+> spatial filtering, restoration, features and co-registration, image fusion,
+> pan-sharpening, and the analysis-ready pipeline that joins them.
+
+## The analysis-ready pipeline
+
+```bash
+python -m ipstudio.pipeline data/raw/spot6_la_crau_2024 --damage-test
+```
+
+Eight stages turn a delivered product into sharp, measured reflectances: inspect, remove stripes,
+deblur, align, sharpen, present, use, score. Three ideas hold it together:
+
+* **Measure first, then correct.** Each correction acts only when its own measurement asks for it, and
+  the report says what was found either way. For good data the right answer is to change nothing.
+* **Pictures are never measured.** Stretched and boosted images are for people. A stage that measures
+  cannot read them; the code refuses it.
+* **Damage on purpose.** With `--damage-test` a known pattern and a known band shift are added, found
+  and undone, and the result is compared with that of the undamaged region.
+
+| Region of 512 x 512 MS pixels | ERGAS, interpolated | ERGAS, sharpened | Damaged, not corrected | Damaged, corrected |
+|---|---|---|---|---|
+| SPOT 6 | 6.94 | 2.25 | 2.29 | 0.21 |
+| Pleiades Neo | 5.48 | 2.20 | 1.92 | 0.20 |
+| Landsat 8 | 5.91 | 2.99 | 1.05 | 0.13 |
+| Sentinel-2 | 5.10 | 3.30 | 2.39 | 0.24 |
+
+ERGAS is the relative error over all bands (0 is best): the first two columns against the known answer
+of a degraded copy, the last two against the undamaged result. Every run writes the sharpened bands,
+an NDVI map, a picture, all scores, its settings and a report with figures. `--full-scene` adds the
+whole scene.
 
 ## What works so far
 
@@ -50,6 +78,8 @@ black boxes.
 * Canny, Harris, Shi-Tomasi and HOG from their definitions, with multi-band gradients; SIFT
   (OpenCV) with its stages shown; matching and RANSAC.
 * Sub-pixel registration by phase correlation and by SIFT, within and between sensors.
+* Alignment of single bands against a prediction from all others, which tells a shift from a
+  difference in content.
 
 **Image fusion** (`ipstudio.fusion`)
 
@@ -95,8 +125,9 @@ Image Fusion, Pan-Sharpening and Features pages.
 [03 Frequency filters](notebooks/03_frequency_filters.ipynb),
 [04 Restoration](notebooks/04_restoration.ipynb),
 [05 Feature extraction](notebooks/05_feature_extraction.ipynb),
-[06 Image fusion](notebooks/06_image_fusion.ipynb) and
-[07 Pan-sharpening](notebooks/07_pan_sharpening.ipynb).
+[06 Image fusion](notebooks/06_image_fusion.ipynb),
+[07 Pan-sharpening](notebooks/07_pan_sharpening.ipynb) and
+[08 Analysis-ready pipeline](notebooks/08_analysis_ready_pipeline.ipynb).
 
 ## Installation
 
