@@ -1,5 +1,6 @@
 import numpy as np
 import pytest
+from scipy.ndimage import gaussian_filter
 
 from ipstudio.core.blocks import process_array
 from ipstudio.frequency.frequency_filters import FilterSpec, apply_transfer
@@ -208,3 +209,18 @@ def test_response_at_matches_the_fft_grid_and_zooms():
     assert panel[100 + round(0.0174 / 0.001), 100] < 0.01  # notch at (0.0174, 0)
     assert panel[100, 100 + round(0.0521 / 0.001)] < 0.01  # notch at (0, 0.0521)
     assert panel[100 - round(0.0174 / 0.001), 100] < 0.01  # and its mirror
+
+
+@pytest.mark.parametrize("size", [512, 1100])
+def test_detection_does_not_depend_on_units(rng, size):
+    """A faint pattern is found in reflectances as in digital numbers (and nothing more)."""
+    y, x = np.mgrid[:size, :size]
+    scene = gaussian_filter(rng.normal(size=(size, size)), 1.5)
+    image = 2000 + 300 * scene / scene.std() + 4 * np.cos(2 * np.pi * (0.31 * y + 0.22 * x))
+    found = [detect_periodic_peaks(image * unit) for unit in (1e-4, 1.0, 1e4)]
+    assert len(found[0]) == 1 and (found[0][0].fu, found[0][0].fv) == pytest.approx(
+        (0.31, 0.22), abs=1e-3
+    )
+    for other in found[1:]:
+        assert other[0].prominence == pytest.approx(found[0][0].prominence)
+    assert detect_periodic_peaks(np.full((64, 64), 3.0)) == []

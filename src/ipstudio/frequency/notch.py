@@ -77,6 +77,8 @@ _ARC_BINS = 3.0
 _MIN_ARC_CELLS = 30
 #: Mixing products are searched for among the strongest this many primary peaks.
 _MAX_FUNDAMENTALS = 3
+#: Amplitudes far below the strongest one (100 dB) count as nothing.
+_FLOOR = 1e-5
 _DB = 20.0 / np.log(10.0)  # natural-log amplitude to decibels
 
 
@@ -267,10 +269,12 @@ def detect_periodic_peaks(
         symmetric pair (the member with ``fu > 0``, or ``fu == 0, fv > 0``).
     """
     amplitude, _ = analysis_amplitude(image, tile=tile, band=band)
-    if max(np.asarray(image).shape[:2]) > tile:
-        log_mag = 0.5 * np.log1p(amplitude**2)  # log of the averaged power's amplitude
-    else:
-        log_mag = np.log1p(amplitude)
+    # The floor keeps rounding noise quiet. It follows the image, so the result does not depend on
+    # its units (reflectances are 10 000 times smaller than the stored numbers).
+    floor = _FLOOR * float(amplitude.max())
+    if floor == 0.0:
+        return []  # a constant image
+    log_mag = np.log(amplitude + floor)
     m, n = log_mag.shape
     d = radial_frequency((m, n))
     fu, fv = frequency_grid((m, n))
