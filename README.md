@@ -36,15 +36,15 @@ deblur, align, sharpen, present, use, score. Three ideas hold it together:
 
 | Region of 512 x 512 MS pixels | ERGAS, interpolated | ERGAS, sharpened | Damaged, not corrected | Damaged, corrected |
 |---|---|---|---|---|
-| SPOT 6 | 6.94 | 2.25 | 2.29 | 0.21 |
-| Pleiades Neo | 5.48 | 2.20 | 1.92 | 0.20 |
-| Landsat 8 | 5.91 | 2.99 | 1.05 | 0.13 |
-| Sentinel-2 | 5.10 | 3.30 | 2.39 | 0.24 |
+| [SPOT 6](docs/reports/spot6_7/report.md) | 6.94 | 2.25 | 2.29 | 0.21 |
+| [Pleiades Neo](docs/reports/pleiades_neo/report.md) | 5.48 | 2.20 | 1.92 | 0.20 |
+| [Landsat 8](docs/reports/landsat8_9_oli/report.md) | 5.91 | 2.99 | 1.05 | 0.13 |
+| [Sentinel-2](docs/reports/sentinel2_l1c/report.md) | 5.10 | 3.30 | 2.39 | 0.24 |
 
 ERGAS is the relative error over all bands (0 is best): the first two columns against the known answer
 of a degraded copy, the last two against the undamaged result. Every run writes the sharpened bands,
 an NDVI map, a picture, all scores, its settings and a report with figures. `--full-scene` adds the
-whole scene.
+whole scene. The sensor names above open the [reports](docs/reports/README.md) of these runs.
 
 ## What works so far
 

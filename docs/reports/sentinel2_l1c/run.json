@@ -1,0 +1,311 @@
+{
+  "created_utc": "2026-12-14T16:38:51+00:00",
+  "ipstudio_version": "0.1.0",
+  "git_revision": "cadab16",
+  "python": "3.12.12",
+  "product": "sentinel2_l1c_la_crau_2024",
+  "sensor": "sentinel2_l1c",
+  "ms_window": [
+    3153,
+    3256,
+    512,
+    512
+  ],
+  "seconds": 9.0,
+  "bands": [
+    "blue",
+    "green",
+    "red",
+    "nir",
+    "red_edge1",
+    "red_edge2",
+    "red_edge3",
+    "nir_narrow",
+    "swir1",
+    "swir2"
+  ],
+  "stages": [
+    {
+      "key": "S1",
+      "title": "Inspect",
+      "question": "Is the data's range used, and is any of it saturated or missing?",
+      "branch": "quantitative",
+      "status": "done",
+      "summary": "7 bands with at least 3139 different levels; at most 0.00% of a band sits at its highest value.",
+      "seconds": 0.14,
+      "numbers": {
+        "pan": {
+          "lowest": 1537.0,
+          "highest": 12656.25,
+          "levels": 11441,
+          "at_highest_percent": 9.5367431640625e-05,
+          "mean_reflectance": 0.14087374184131624
+        },
+        "red_edge1": {
+          "lowest": 1344.0,
+          "highest": 6336.0,
+          "levels": 3139,
+          "at_highest_percent": 0.0003814697265625,
+          "mean_reflectance": 0.12425801429748537
+        },
+        "red_edge2": {
+          "lowest": 1380.0,
+          "highest": 7072.0,
+          "levels": 3701,
+          "at_highest_percent": 0.0003814697265625,
+          "mean_reflectance": 0.23448701057434082
+        },
+        "red_edge3": {
+          "lowest": 1393.0,
+          "highest": 7450.0,
+          "levels": 4696,
+          "at_highest_percent": 0.0003814697265625,
+          "mean_reflectance": 0.27465869903564455
+        },
+        "nir_narrow": {
+          "lowest": 1146.0,
+          "highest": 8407.0,
+          "levels": 5091,
+          "at_highest_percent": 0.0003814697265625,
+          "mean_reflectance": 0.30157183914184577
+        },
+        "swir1": {
+          "lowest": 1364.0,
+          "highest": 11375.0,
+          "levels": 3972,
+          "at_highest_percent": 0.0003814697265625,
+          "mean_reflectance": 0.19212168083190917
+        },
+        "swir2": {
+          "lowest": 1204.0,
+          "highest": 11882.0,
+          "levels": 3707,
+          "at_highest_percent": 0.0003814697265625,
+          "mean_reflectance": 0.12206349411010742
+        }
+      }
+    },
+    {
+      "key": "S2",
+      "title": "Stripes",
+      "question": "Does the PAN carry a periodic pattern from the instrument?",
+      "branch": "quantitative",
+      "status": "not needed",
+      "summary": "No periodic pattern stands out from the scene.",
+      "seconds": 0.28,
+      "numbers": {
+        "patterns": 0
+      }
+    },
+    {
+      "key": "S3",
+      "title": "Blur",
+      "question": "How blurred are the images, and does deblurring the PAN help?",
+      "branch": "quantitative",
+      "status": "not needed",
+      "summary": "The MS image is the PAN blurred by 0.89 PAN pixels (0.372 of the contrast is left at its finest period). The PAN was not deblurred: deblurring it changes the error of sharpening by +7.2% (ERGAS 3.30 to 3.54) and consistency from 1.36 to 1.62.",
+      "seconds": 3.23,
+      "numbers": {
+        "blur_pan_px": 0.8949276480565296,
+        "contrast_at_ms_nyquist": 0.37229630866550073,
+        "pan_explained_percent": 97.31893636774699,
+        "trial_ergas": [
+          3.3039054116078845,
+          3.541136891345842
+        ],
+        "trial_consistency": [
+          1.3554938753267,
+          1.6165273353956917
+        ]
+      }
+    },
+    {
+      "key": "S4",
+      "title": "Align",
+      "question": "Do all bands and the PAN show the same ground in the same pixel?",
+      "branch": "quantitative",
+      "status": "not needed",
+      "summary": "Largest shift: swir2, 0.03 MS pixels: below the 0.2 that matters.",
+      "seconds": 1.14,
+      "numbers": {
+        "bands": {
+          "red_edge1": {
+            "down": 0.020687803632926417,
+            "right": -0.0005195110112818332,
+            "error": 0.002387806102755154
+          },
+          "red_edge2": {
+            "down": 0.00020296998565858245,
+            "right": -0.0029110786455050766,
+            "error": 0.00186604849141603
+          },
+          "red_edge3": {
+            "down": -0.0008583096523153347,
+            "right": -0.004616433408223884,
+            "error": 0.0020041384385897087
+          },
+          "nir_narrow": {
+            "down": 0.00031574684159173315,
+            "right": 0.008855141766388332,
+            "error": 0.0024461954142053505
+          },
+          "swir1": {
+            "down": -0.002138097610865336,
+            "right": 0.0008526115223624583,
+            "error": 0.004046746669541319
+          },
+          "swir2": {
+            "down": -0.03378419339141773,
+            "right": -0.0056825733262762,
+            "error": 0.004209359325636281
+          }
+        },
+        "corrected": {}
+      }
+    },
+    {
+      "key": "S5",
+      "title": "Sharpen",
+      "question": "What do the bands look like at the PAN's resolution?",
+      "branch": "quantitative",
+      "status": "done",
+      "summary": "6 bands brought to 1024 x 1024 pixels with 'MTF filter, regression', 2 times finer than delivered. Overshoot below zero beside bright edges (0.000% of the values) was set to 0.",
+      "seconds": 0.69,
+      "numbers": {
+        "method": "MTF filter, regression",
+        "strength": 1.0,
+        "negative_percent": 6.357828776041666e-05
+      }
+    },
+    {
+      "key": "S6",
+      "title": "Present",
+      "question": "What is the best image for a person to look at?",
+      "branch": "visual",
+      "status": "done",
+      "summary": "red, green, blue stretched to their middle 98% and boosted by 1.5 beyond 0.15 cycles per pixel. For display only.",
+      "seconds": 0.09,
+      "numbers": {
+        "bands": [
+          "red",
+          "green",
+          "blue"
+        ],
+        "boost": 1.5,
+        "cutoff": 0.15
+      }
+    },
+    {
+      "key": "S7",
+      "title": "Use",
+      "question": "Does sharpening help what comes after: vegetation maps and matching?",
+      "branch": "quantitative",
+      "status": "done",
+      "summary": "In the test with a known answer, 69% of its keypoints are found again after sharpening, 37% without. NDVI comes from bands delivered at full resolution.",
+      "seconds": 2.26,
+      "numbers": {
+        "keypoints_recovered_percent": {
+          "interpolated": 36.79937548790008,
+          "sharpened": 69.24277907884465
+        },
+        "ndvi_mean": 0.5201401972380767
+      }
+    },
+    {
+      "key": "S8",
+      "title": "Score",
+      "question": "How good is the product, in numbers?",
+      "branch": "quantitative",
+      "status": "done",
+      "summary": "ERGAS 3.30 against 5.10 for plain interpolation, spectral angle 2.11 against 2.06 degrees; fine detail correlates 0.970 with the PAN's, and degrading the result gives the delivered image back with an ERGAS of 1.36.",
+      "seconds": 1.19,
+      "numbers": {
+        "reduced": {
+          "interpolated": {
+            "ERGAS": 5.101165950853574,
+            "SAM": 2.0575409683040653,
+            "Q": 0.8931541843588336,
+            "sCC": 0.5155088223717317,
+            "PSNR": 34.58365185170011,
+            "SSIM": 0.8769650107380506,
+            "NDVI error": null
+          },
+          "sharpened": {
+            "ERGAS": 3.3039054116078845,
+            "SAM": 2.110261811537994,
+            "Q": 0.9565637248287885,
+            "sCC": 0.7805446428493682,
+            "PSNR": 37.813397045491705,
+            "SSIM": 0.9471114032761188,
+            "NDVI error": null
+          }
+        },
+        "full": {
+          "interpolated": {
+            "D_lambda": 0.0029191754617472034,
+            "D_s": 0.01253551751252413,
+            "QNR": 0.9845819004008515,
+            "detail": 0.3389599191326739,
+            "consistency": 1.9838618369698084
+          },
+          "sharpened": {
+            "D_lambda": 0.07410435905750878,
+            "D_s": 0.07651201403998374,
+            "QNR": 0.8550535006631396,
+            "detail": 0.9699233179824155,
+            "consistency": 1.3554938753267
+          }
+        }
+      }
+    }
+  ],
+  "damage_test": {
+    "damage": {
+      "stripe_percent": 8.0,
+      "stripe_frequency": [
+        0.11,
+        0.07
+      ],
+      "band": "red_edge1",
+      "shift": [
+        0.6,
+        -0.4
+      ]
+    },
+    "found": {
+      "stripes": {
+        "patterns": 1,
+        "amplitude_percent": 8.403552104222802,
+        "frequencies": [
+          [
+            0.11000779690209003,
+            0.06995686918766379
+          ]
+        ],
+        "period_px": [
+          7.670624813342529
+        ]
+      },
+      "alignment": {
+        "red_edge1": [
+          0.6133474724448467,
+          -0.40022819699309387
+        ]
+      }
+    },
+    "scores_against_the_clean_result": {
+      "not corrected": {
+        "ERGAS": 2.394533572942982,
+        "SAM": 1.086367562032197,
+        "PSNR": 47.67320990030888,
+        "displaced band PSNR": 40.75406550780022
+      },
+      "corrected": {
+        "ERGAS": 0.23599376576294565,
+        "SAM": 0.10732264716076613,
+        "PSNR": 66.99455147338699,
+        "displaced band PSNR": 61.504124634090346
+      }
+    }
+  }
+}

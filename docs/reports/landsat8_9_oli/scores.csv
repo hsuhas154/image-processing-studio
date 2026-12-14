@@ -1,0 +1,9 @@
+scale,score,meaning,best,interpolated,sharpened
+reduced,ERGAS,relative error of all bands,low,5.914664640175834,2.990137785569104
+reduced,SAM,"spectral angle, degrees",low,2.8740427456950535,2.1723500614367226
+reduced,Q,local agreement,high,0.8673955861353378,0.9651591508587404
+reduced,sCC,agreement of fine detail,high,0.4450045501840321,0.7999203089283461
+reduced,NDVI error,mean error of the vegetation index,low,0.03775065679066927,0.02376170054017558
+full,QNR,relations between bands and PAN kept,high,0.9198321833460538,0.9517780428259686
+full,detail,correlation of fine detail with the PAN's,high,0.3260050856235383,0.8687127666748778
+full,consistency,ERGAS of the degraded result against the delivery,low,2.392028020752984,1.390504660844132

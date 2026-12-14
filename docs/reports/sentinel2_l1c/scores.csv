@@ -1,0 +1,8 @@
+scale,score,meaning,best,interpolated,sharpened
+reduced,ERGAS,relative error of all bands,low,5.101165950853574,3.3039054116078845
+reduced,SAM,"spectral angle, degrees",low,2.0575409683040653,2.110261811537994
+reduced,Q,local agreement,high,0.8931541843588336,0.9565637248287885
+reduced,sCC,agreement of fine detail,high,0.5155088223717317,0.7805446428493682
+full,QNR,relations between bands and PAN kept,high,0.9845819004008515,0.8550535006631396
+full,detail,correlation of fine detail with the PAN's,high,0.3389599191326739,0.9699233179824155
+full,consistency,ERGAS of the degraded result against the delivery,low,1.9838618369698084,1.3554938753267
