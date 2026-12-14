@@ -1,4 +1,4 @@
-r"""The a trous ("with holes") undecimated wavelet transform, ported from the C++ fusion code.
+r"""The a trous ("with holes") undecimated wavelet transform.
 
 Each level smooths the previous approximation with the cubic B-spline kernel
 ``h = [1, 4, 6, 4, 1] / 16`` applied separably, with ``2^j - 1`` zeros inserted between the taps
@@ -14,8 +14,8 @@ rounding. Plane ``w_1`` holds the finest detail, about the Nyquist band, where a
 has little signal left: its robust spread measures the noise (:func:`noise_sigma`), the classic
 estimate of Starck and Murtagh (biased by fine texture; see its notes).
 
-The C++ code wraps around the borders (periodic); ``mode="symmetric"`` (mirror) is the default
-here, as it adds no false edges on real scenes, and ``mode="wrap"`` reproduces the C++ exactly.
+Borders are mirrored by default (``mode="symmetric"``), which adds no false edges on real scenes;
+``mode="wrap"`` treats the image as periodic.
 """
 
 from __future__ import annotations

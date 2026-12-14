@@ -22,9 +22,9 @@ probability ``u`` in the source becomes the reference value at the same probabil
     g(r) = F_{ref}^{-1}\big(F_{src}(r)\big).
 
 It is how pan-sharpening makes a PAN band statistically comparable with an MS band before
-injecting its detail. **Robust matching** (ported from the C++ fusion code) ignores the
-extreme tails: the C++ version clips both images to their 0.5 and 99.5 percentiles and then
-matches. That is the same as clamping ``u`` to ``[0.005, 0.995]``, which is how it is done here:
+injecting its detail. **Robust matching** ignores the extreme tails by
+clipping both images to, for example, their 0.5 and 99.5 percentiles first. That is the same as
+clamping ``u`` to ``[0.005, 0.995]``, which is how it is done here:
 the central quantiles are matched exactly and the few outliers (specular roofs, saturated
 pixels) cannot stretch the mapping.
 
@@ -289,7 +289,7 @@ def match_histograms(
     band); with several bands each source band is matched to the reference band of the same
     index. ``tails`` (percent) gives robust matching: ``u`` is clamped to
     ``[tails, 100 - tails]`` percent, the same as clipping both images at those percentiles
-    first. The C++ fusion code used 0.5. Pixels equal to ``nodata`` (in every band) are left
+    first; 0.5 is a good choice. Pixels equal to ``nodata`` (in every band) are left
     unchanged and ignored. For rasters too large to sort, use :func:`matching_map`.
     """
     from scipy.stats import rankdata

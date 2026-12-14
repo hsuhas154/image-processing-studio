@@ -197,8 +197,8 @@ def _matching_plan(sb, selection: Selection, pair: TilePair | None) -> Plan | No
     robust = sb.checkbox(
         "Robust (ignore 0.5% tails)",
         value=True,
-        help="Clamp the quantiles to 0.5 to 99.5 percent, as the original C++ fusion code "
-        "did: a few saturated or specular pixels cannot stretch the mapping.",
+        help="Clamp the quantiles to 0.5 to 99.5 percent, so that a few saturated or specular "
+        "pixels cannot stretch the mapping.",
     )
     reference = np.asarray(pair.ms.band(reference_name))
     mapping = matching_map(

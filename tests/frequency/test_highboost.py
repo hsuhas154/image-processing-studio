@@ -34,12 +34,12 @@ def test_highboost_equals_unsharp_masking(rng):
     np.testing.assert_allclose(out, expected, atol=1e-9)
 
 
-def test_matches_original_project_formulation():
-    """The earlier project used Hb = r + (1 - r) L; same filter for A = r."""
+def test_highboost_in_terms_of_the_lowpass():
+    """H = A + (1 - A) L is the same filter."""
     lp = FilterSpec("lowpass", "gaussian", 0.1).transfer((32, 32))
-    old = 1.7 + (1 - 1.7) * lp
+    expected = 1.7 + (1 - 1.7) * lp
     np.testing.assert_allclose(
-        EmphasisFilter.highboost("gaussian", 0.1, 1.7).transfer((32, 32)), old, atol=1e-15
+        EmphasisFilter.highboost("gaussian", 0.1, 1.7).transfer((32, 32)), expected, atol=1e-15
     )
 
 

@@ -21,8 +21,7 @@ i.e. unsharp masking with mask weight ``A - 1``: ``A = 1`` returns the image unc
 ``A = 2`` is classic unsharp masking, ``A > 2`` boosts further. Because ``H_hp(0, 0) = 0`` the
 DC gain is exactly 1, so mean brightness is preserved. (Some textbooks write high-boost as
 ``A f - f_lp``, whose DC gain is ``A - 1``: it brightens the image as well as sharpening it.)
-This is the formulation of the original Fourier high-boost project,
-``H = r + (1 - r) H_lp``, rewritten in terms of the high-pass filter.
+In terms of the low-pass filter the same thing reads ``H = A + (1 - A) H_lp``.
 
 Laplacian sharpening
 --------------------

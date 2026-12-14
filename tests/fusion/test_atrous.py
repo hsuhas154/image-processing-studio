@@ -21,8 +21,8 @@ def test_perfect_reconstruction_at_full_resolution(rng, mode):
     np.testing.assert_allclose(result.reconstruct(), image, atol=1e-12)
 
 
-def test_wrap_mode_is_the_cpp_transform(rng):
-    """The C++ code smooths level j with the B3 kernel holed by 2^j, wrapping at the borders."""
+def test_wrap_mode_is_periodic(rng):
+    """Level j is smoothed with the B3 kernel holed by 2^j, wrapping at the borders."""
     image = rng.normal(size=(64, 80))
     result = decompose(image, 3, mode="wrap")
     current = image
@@ -40,7 +40,7 @@ def test_details_of_a_constant_image_are_zero():
     np.testing.assert_allclose(result.approximation, 7.0)
 
 
-def test_levels_for_ratio_matches_the_cpp_rule():
+def test_levels_for_ratio():
     assert [levels_for_ratio(r) for r in (2, 4, 8)] == [1, 2, 3]
     for bad in (1, 3, 6):
         with pytest.raises(ValueError):
