@@ -70,10 +70,26 @@ CUTOFFS = np.linspace(0.1, 0.45, 8)
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--bsnr", type=float, nargs="+", default=[50.0, 40.0, 30.0, 20.0])
-    parser.add_argument("--seeds", type=int, default=3)
-    parser.add_argument("--workers", type=int, default=min(12, os.cpu_count()))
-    parser.add_argument("--out", type=Path, default=REPO_ROOT / "experiments" / "results")
+    parser.add_argument(
+        "--bsnr",
+        type=float,
+        nargs="+",
+        default=[50.0, 40.0, 30.0, 20.0],
+        help="Blurred-signal-to-noise ratios, dB (default: 50 40 30 20).",
+    )
+    parser.add_argument("--seeds", type=int, default=3, help="Noise seeds per case (default: 3).")
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=min(12, os.cpu_count()),
+        help="Parallel processes (default: %(default)s).",
+    )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=REPO_ROOT / "experiments" / "results",
+        help="Results folder (default: experiments/results).",
+    )
     parser.add_argument(
         "--plot-only", type=Path, help="Redraw the figures of an existing results folder."
     )

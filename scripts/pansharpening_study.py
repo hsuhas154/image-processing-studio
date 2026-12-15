@@ -195,14 +195,32 @@ def trade_off(rows: list[dict], sensors: list[str], path: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--sensors", nargs="+", choices=list(PRODUCTS), default=list(PRODUCTS))
-    parser.add_argument("--windows", type=int, default=10, help="Windows per sensor.")
-    parser.add_argument("--size", type=int, default=384, help="Window side in MS pixels.")
-    parser.add_argument("--seed", type=int, default=5)
     parser.add_argument(
-        "--workers", type=int, default=min(8, os.cpu_count() or 1), help="1 GB each."
+        "--sensors",
+        nargs="+",
+        choices=list(PRODUCTS),
+        default=list(PRODUCTS),
+        help="Sensors to study (default: all four).",
     )
-    parser.add_argument("--out", type=Path, default=REPO_ROOT / "experiments" / "results")
+    parser.add_argument("--windows", type=int, default=10, help="Windows per sensor (default: 10).")
+    parser.add_argument(
+        "--size", type=int, default=384, help="Window side in MS pixels (default: 384)."
+    )
+    parser.add_argument(
+        "--seed", type=int, default=5, help="Seed of the window positions (default: 5)."
+    )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=min(8, os.cpu_count() or 1),
+        help="Parallel processes, about 1 GB each (default: %(default)s).",
+    )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=REPO_ROOT / "experiments" / "results",
+        help="Results folder (default: experiments/results).",
+    )
     args = parser.parse_args()
     limit = partial(threadpool_limits, 1)
     with ProcessPoolExecutor(args.workers, initializer=limit) as pool:

@@ -316,9 +316,21 @@ def report_bands(rows: list[dict], out: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--part", choices=[*PARTS, "all"], default="all")
-    parser.add_argument("--workers", type=int, default=min(16, os.cpu_count() or 1))
-    parser.add_argument("--out", type=Path, default=REPO_ROOT / "experiments" / "results")
+    parser.add_argument(
+        "--part", choices=[*PARTS, "all"], default="all", help="Study to run (default: all)."
+    )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=min(16, os.cpu_count() or 1),
+        help="Parallel processes (default: %(default)s).",
+    )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=REPO_ROOT / "experiments" / "results",
+        help="Results folder (default: experiments/results).",
+    )
     args = parser.parse_args()
     keys = list(scenes())
     if not keys:

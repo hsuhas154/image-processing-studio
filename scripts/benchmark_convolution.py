@@ -79,8 +79,10 @@ def main() -> None:
 
 
 PARSER = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-PARSER.add_argument("--size", type=int, default=1024, help="image side in pixels")
-PARSER.add_argument("--repeats", type=int, default=3)
+PARSER.add_argument("--size", type=int, default=1024, help="Image side in pixels (default: 1024).")
+PARSER.add_argument(
+    "--repeats", type=int, default=3, help="Timings per case; the fastest counts (default: 3)."
+)
 
 if __name__ == "__main__":
     ARGS = PARSER.parse_args()

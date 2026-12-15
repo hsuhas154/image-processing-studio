@@ -10,10 +10,12 @@ processed whole when it fits the budget and in blocks otherwise, exactly as in t
 
 Examples::
 
-    python scripts/filter_scene.py --product-dir data/raw/spot6_la_crau_2024 \\
+    python scripts/filter_scene.py --product-dir data/raw/<product> --preset <preset>
+
+    python scripts/filter_scene.py --product-dir data/raw/spot6_la_crau_2024 \
         --component pan --preset highboost_gaussian
 
-    python scripts/filter_scene.py --input data/processed/spot6_7/tile_ms.tif \\
+    python scripts/filter_scene.py --input data/processed/spot6_7/tile_ms.tif \
         --preset gaussian_lowpass
 """
 
@@ -46,15 +48,30 @@ def parse_args() -> argparse.Namespace:
         help="Product component (pan: PAN band, ms: MS bands, hr: synthetic-PAN source bands).",
     )
     parser.add_argument("--preset", required=True, help="Preset name in the filters file.")
-    parser.add_argument("--filters", type=Path, default=CONFIG_DIR / "filters.yaml")
-    parser.add_argument("--settings", type=Path, default=CONFIG_DIR / "fft.yaml")
+    parser.add_argument(
+        "--filters",
+        type=Path,
+        default=CONFIG_DIR / "filters.yaml",
+        help="File of presets (default: configs/filters.yaml).",
+    )
+    parser.add_argument(
+        "--settings",
+        type=Path,
+        default=CONFIG_DIR / "fft.yaml",
+        help="Frequency-domain settings (default: configs/fft.yaml).",
+    )
     parser.add_argument(
         "--representation",
         choices=["luminance", "per_band"],
         default=None,
         help="Colour handling for 3-band inputs (default from fft.yaml).",
     )
-    parser.add_argument("--out", type=Path, default=None, help="Output GeoTIFF path.")
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Output GeoTIFF (default: in data/processed/filtered).",
+    )
     parser.add_argument(
         "--memory-gb",
         type=float,

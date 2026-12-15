@@ -4,22 +4,22 @@ r"""Co-registration study: PAN against MS within each product, and every sensor 
 (``features.registration.resample_to_grid``) and compared with each MS band, the true-colour
 mean and the mean of all MS bands (each scaled by its spread). What remains is the product's
 band-to-band misregistration: MS content position minus PAN content position, in MS pixels
-and metres, by phase correlation (iteratively refined) and by SIFT + RANSAC. Pléiades Neo is in
+and metres, by phase correlation (iteratively refined) and by SIFT + RANSAC. Pleiades Neo is in
 sensor geometry, without a map grid, so it gets no metres.
 
 ``cross-sensor``: windows of the raw Sentinel-2 L1C (synthetic PAN: mean of B02, B03, B04,
-B08), Landsat 8 (PAN, B8) and Pléiades Neo (PAN) products inside the SPOT 6 PAN footprint. The
+B08), Landsat 8 (PAN, B8) and Pleiades Neo (PAN) products inside the SPOT 6 PAN footprint. The
 SPOT 6 PAN (orthorectified, 1.5 m) is the reference: it is carried onto each coarse sensor's
 grid, and the displacement of the sensor's content relative to SPOT's is measured in metres.
 
-Pléiades Neo is a sensor-geometry product (rational polynomial coefficients, RPCs, and no
+Pleiades Neo is a sensor-geometry product (rational polynomial coefficients, RPCs, and no
 map grid): it is orthorectified onto the SPOT grid here, at a constant terrain height. At its
 37 degree incidence, a height error moves the result along the viewing direction (about 0.75 m
 per metre of height). So its displacement is split into the component along that parallax
 direction, which gives the terrain height that removes it, and the component across it, which
 is the actual geolocation error.
 
-The Phase 3 reference-image MTF fits (``scripts/measure_mtf.py``) also fitted a shift; they
+The reference-image MTF fits (``scripts/measure_mtf.py``) also fitted a shift; they
 are printed alongside (converted to the same convention) for comparison.
 
 Windows are independent: they run in parallel processes (``--workers``, one linear-algebra
@@ -67,7 +67,7 @@ SPOT_PAN = "spot6_la_crau_2024/**/IMG_SPOT6_P_*_R1C1.JP2"
 PNEO_PAN = "pleiades_neo4_2024/**/IMG_PNEO*_PAN_*_R1C1.JP2"
 UTM = "EPSG:32631"
 TRUE_COLOUR = ("red", "green", "blue")
-#: Constant terrain height for orthorectifying Pléiades Neo, metres above the WGS 84 ellipsoid
+#: Constant terrain height for orthorectifying Pleiades Neo, metres above the WGS 84 ellipsoid
 #: (RPC heights are ellipsoidal): La Crau lies at 0 to 80 m above sea level, and the geoid is
 #: about 50 m above the ellipsoid there.
 PNEO_HEIGHT_M = 80.0
@@ -77,7 +77,7 @@ GEOID_M = 50.0
 AGREEMENT_PX, AGREEMENT_M = 0.5, 2.0
 #: A window with more pixels at 0 (no data) than this share is skipped.
 NODATA_SHARE = 0.02
-#: Phase 3 MTF-fit shifts (dx, dy) of the coarse grid, metres (``scripts/measure_mtf.py``).
+#: Shifts found by the MTF fits (dx, dy) of the coarse grid, metres (``scripts/measure_mtf.py``).
 #: A coarse pixel at (x, y) shows the ground at (x + dx, y + dy): content displaced by -(dx, dy).
 PHASE3_SHIFTS = {"sentinel2": (-1.1, 6.7), "landsat8": (-0.1, -5.0)}
 
@@ -288,7 +288,7 @@ def window_centres(
 def cross_sensor_study(out: Path, windows: int, workers: int) -> None:
     with open_raster(next(RAW.glob(SPOT_PAN))) as pan:
         spot = tuple(pan.bounds)
-    # Pléiades Neo overlaps the northern part of the SPOT scene (from its RPC footprint).
+    # Pleiades Neo overlaps the northern part of the SPOT scene (from its RPC footprint).
     pneo = (max(spot[0], 659900.0), max(spot[1], 4826200.0), spot[2], min(spot[3], 4837400.0))
     jobs = [("sentinel2", x, y, 4500.0) for x, y in window_centres(4500.0, windows, spot)]
     jobs += [("landsat8", x, y, 4500.0) for x, y in window_centres(4500.0, windows, spot)]
@@ -350,7 +350,7 @@ def summarize(rows: list[dict]) -> None:
                     )
         if sensor in PHASE3_SHIFTS:
             dx, dy = PHASE3_SHIFTS[sensor]
-            print(f"{sensor:13s} {'Phase 3 MTF fit':18s} {'':7s} {-dx:+7.2f} {'':10s} {-dy:+7.2f}")
+            print(f"{sensor:13s} {'MTF fit':18s} {'':7s} {-dx:+7.2f} {'':10s} {-dy:+7.2f}")
     skipped = [r for r in rows if r["method"] == "skipped"]
     if skipped:
         print(f"\n{len(skipped)} windows skipped (nodata or outside a footprint)")
@@ -364,9 +364,14 @@ def summarize(rows: list[dict]) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("study", choices=["pan-ms", "cross-sensor"])
-    parser.add_argument("--windows", type=int, default=16, help="Windows per sensor.")
-    parser.add_argument("--workers", type=int, default=min(12, os.cpu_count() or 1))
+    parser.add_argument("study", choices=["pan-ms", "cross-sensor"], help="Study to run.")
+    parser.add_argument("--windows", type=int, default=16, help="Windows per sensor (default: 16).")
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=min(12, os.cpu_count() or 1),
+        help="Parallel processes (default: %(default)s).",
+    )
     args = parser.parse_args()
     out = output_dir(args.study)
     if args.study == "pan-ms":

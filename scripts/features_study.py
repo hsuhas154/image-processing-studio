@@ -64,8 +64,13 @@ TRUE_COLOUR = ("red", "green", "blue")
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("study", choices=["edges", "corners", "hog", "sift"])
-    parser.add_argument("--out", type=Path, default=REPO_ROOT / "experiments" / "results")
+    parser.add_argument("study", choices=["edges", "corners", "hog", "sift"], help="Study to run.")
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=REPO_ROOT / "experiments" / "results",
+        help="Results folder (default: experiments/results).",
+    )
     return parser.parse_args()
 
 

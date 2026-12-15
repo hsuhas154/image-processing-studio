@@ -4,12 +4,14 @@ The scene is processed in blocks within the project's memory policy
 (``configs/processing.yaml``). Reflectances are stored as 16-bit integers, multiplied by 10000,
 with 0 for missing data; the run's settings go into a JSON file beside the image.
 
-Examples::
+The sensor is recognised from the product's files. Examples::
 
-    python scripts/pansharpen_scene.py --sensor spot6_7 --product-dir data/raw/spot6_la_crau_2024
+    python scripts/pansharpen_scene.py --product-dir data/raw/<product>
 
-    python scripts/pansharpen_scene.py --sensor landsat8_9_oli \
-        --product-dir data/raw/landsat8_la_crau_2024 --method "Gram-Schmidt, adaptive"
+    python scripts/pansharpen_scene.py --product-dir data/raw/spot6_la_crau_2024
+
+    python scripts/pansharpen_scene.py --product-dir data/raw/landsat8_la_crau_2024 \
+        --method "Gram-Schmidt, adaptive"
 """
 
 from __future__ import annotations
@@ -23,20 +25,40 @@ from ipstudio.core.paths import CONFIG_DIR, PROCESSED_DIR
 from ipstudio.fusion.pansharpening import METHODS
 from ipstudio.fusion.resolution import nyquist_gain
 from ipstudio.fusion.scenes import sharpen_scene
+from ipstudio.io.overview import detect_sensor
 from ipstudio.io.sensors import load_sensors
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--sensor", required=True, help="Sensor key in configs/sensors.yaml.")
+    parser.add_argument(
+        "--sensor",
+        help="Sensor key in configs/sensors.yaml (default: recognised from the product's files).",
+    )
     parser.add_argument("--product-dir", required=True, type=Path, help="Product root folder.")
-    parser.add_argument("--method", choices=list(METHODS), default="MTF filter, regression")
-    parser.add_argument("--strength", type=float, default=1.0, help="Scales the injected detail.")
+    parser.add_argument(
+        "--method",
+        choices=list(METHODS),
+        default="MTF filter, regression",
+        metavar="METHOD",
+        help=f"One of {', '.join(map(repr, METHODS))} (default: %(default)r).",
+    )
+    parser.add_argument(
+        "--strength", type=float, default=1.0, help="Scales the injected detail (default: 1)."
+    )
     parser.add_argument("--sigma", type=float, help="PAN to MS blur, PAN px (default: measured).")
-    parser.add_argument("--out", type=Path, help="Output GeoTIFF.")
+    parser.add_argument(
+        "--out",
+        type=Path,
+        help="Output GeoTIFF (default: data/processed/pansharpened/<product>_<method>.tif).",
+    )
     args = parser.parse_args()
 
-    spec = load_sensors(CONFIG_DIR / "sensors.yaml")[args.sensor]
+    sensors = load_sensors(CONFIG_DIR / "sensors.yaml")
+    args.sensor = args.sensor or detect_sensor(args.product_dir, sensors)
+    if args.sensor is None:
+        raise SystemExit(f"No sensor definition matches {args.product_dir}.")
+    spec = sensors[args.sensor]
     stem = args.method.lower().replace(", ", "_").replace(" + ", "_").replace(" ", "_")
     out = args.out or PROCESSED_DIR / "pansharpened" / f"{args.product_dir.name}_{stem}.tif"
     start = time.perf_counter()

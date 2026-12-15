@@ -34,19 +34,43 @@ def _parse(arguments: list[str] | None) -> argparse.Namespace:
         description="Turn a delivered PAN and MS pair into a measured, sharp product.",
     )
     parser.add_argument("products", nargs="+", type=Path, help="Product folder(s).")
-    parser.add_argument("--config", type=Path, default=CONFIG_DIR / "pipeline.yaml")
-    parser.add_argument("--size", type=int, help="Side of the region, MS pixels.")
     parser.add_argument(
-        "--window", type=int, nargs=2, metavar=("ROW", "COL"), help="Corner on the MS grid."
+        "--config",
+        type=Path,
+        default=CONFIG_DIR / "pipeline.yaml",
+        help="Settings (default: configs/pipeline.yaml).",
     )
-    parser.add_argument("--method", choices=list(METHODS), help="Pan-sharpening method.")
+    parser.add_argument(
+        "--size",
+        type=int,
+        help="Side of the region, MS pixels (default: region.size of the settings, 512).",
+    )
+    parser.add_argument(
+        "--window",
+        type=int,
+        nargs=2,
+        metavar=("ROW", "COL"),
+        help="Top-left corner of the region, MS pixels (default: the middle of the scene).",
+    )
+    parser.add_argument(
+        "--method",
+        choices=list(METHODS),
+        metavar="METHOD",
+        help=f"Pan-sharpening method, one of {', '.join(map(repr, METHODS))} "
+        "(default: 'MTF filter, regression').",
+    )
     parser.add_argument(
         "--damage-test", action="store_true", help="Also damage the region and repair it."
     )
     parser.add_argument(
         "--full-scene", action="store_true", help="Also sharpen the whole scene (large file)."
     )
-    parser.add_argument("--out", type=Path, default=EXPERIMENTS_DIR / "results")
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=EXPERIMENTS_DIR / "results",
+        help="Results folder; each run gets its own (default: experiments/results).",
+    )
     return parser.parse_args(arguments)
 
 

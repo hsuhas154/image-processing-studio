@@ -46,17 +46,32 @@ SPOT_RESTORED_GAIN, SPOT_DETECTOR_M = 0.39, 2.0
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--sensor", required=True, help="Coarse sensor key in sensors.yaml.")
-    parser.add_argument("--product-dir", required=True, type=Path)
+    parser.add_argument(
+        "--product-dir", required=True, type=Path, help="Coarse product inside the SPOT 6 scene."
+    )
     parser.add_argument("--bands", nargs="+", required=True, help="Band names ('pan' for PAN).")
     parser.add_argument(
-        "--reference-dir", type=Path, default=REPO_ROOT / "data" / "raw" / "spot6_la_crau_2024"
+        "--reference-dir",
+        type=Path,
+        default=REPO_ROOT / "data" / "raw" / "spot6_la_crau_2024",
+        help="SPOT 6 product used as the sharp reference (default: data/raw/spot6_la_crau_2024).",
     )
-    parser.add_argument("--window-m", type=float, default=2000.0, help="Window side in metres.")
-    parser.add_argument("--windows", type=int, default=16, help="Number of windows.")
     parser.add_argument(
-        "--workers", type=int, default=os.cpu_count() // 2, help="Parallel processes."
+        "--window-m", type=float, default=2000.0, help="Window side in metres (default: 2000)."
     )
-    parser.add_argument("--sensors", type=Path, default=REPO_ROOT / "configs" / "sensors.yaml")
+    parser.add_argument("--windows", type=int, default=16, help="Number of windows (default: 16).")
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=os.cpu_count() // 2,
+        help="Parallel processes (default: %(default)s).",
+    )
+    parser.add_argument(
+        "--sensors",
+        type=Path,
+        default=REPO_ROOT / "configs" / "sensors.yaml",
+        help="Sensor definitions (default: configs/sensors.yaml).",
+    )
     return parser.parse_args()
 
 

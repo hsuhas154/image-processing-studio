@@ -3,8 +3,8 @@
 Runs on the PAN band of a product:
 
 1. a two-pass statistics pass (exact 16-bit histogram and moments of every valid pixel);
-2. a Gaussian smoothing pass (a stand-in local operation; the project's own filters arrive in
-   later phases) written as a full-size GeoTIFF.
+2. a Gaussian smoothing pass, a simple local operation that stands for any filter, written as a
+   full-size GeoTIFF.
 
 Example::
 
@@ -64,10 +64,24 @@ class PeakMemory:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--product-dir", type=Path, required=True)
-    parser.add_argument("--workers", type=int, default=default_workers())
-    parser.add_argument("--block-size", type=int, default=DEFAULT_BLOCK_SIZE)
-    parser.add_argument("--out-dir", type=Path, default=PROCESSED_DIR / "full_scene")
+    parser.add_argument(
+        "--product-dir", type=Path, required=True, help="Delivered product with a PAN band."
+    )
+    parser.add_argument(
+        "--workers", type=int, default=default_workers(), help="Threads (default: %(default)s)."
+    )
+    parser.add_argument(
+        "--block-size",
+        type=int,
+        default=DEFAULT_BLOCK_SIZE,
+        help="Block side in pixels (default: %(default)s).",
+    )
+    parser.add_argument(
+        "--out-dir",
+        type=Path,
+        default=PROCESSED_DIR / "full_scene",
+        help="Folder of the smoothed GeoTIFF (default: data/processed/full_scene).",
+    )
     args = parser.parse_args()
 
     configure_logging("INFO")
