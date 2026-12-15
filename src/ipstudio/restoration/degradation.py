@@ -22,7 +22,7 @@ PSFs (all odd-sized, centred, summing to 1):
 
 Noise (each returns a new image): :func:`add_gaussian_noise` (sensor read noise),
 :func:`add_poisson_noise` (photon counting), :func:`add_salt_pepper` (dead or saturated
-detectors), :func:`add_stripes` (periodic interference, the Phase 1 notch case).
+detectors), :func:`add_stripes` (periodic interference, as removed by notch filters).
 :func:`noise_sigma_for_bsnr` sets a Gaussian noise level from the blurred SNR used in
 restoration studies.
 """

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "image-processing-studio"
 version = "0.1.0"
-description = "Classical image processing toolkit: Fourier-domain enhancement, restoration, feature extraction, image fusion and remote-sensing pan-sharpening, implemented from first principles."
+description = "Classical image processing toolkit: Fourier-domain enhancement, restoration, feature extraction, image fusion, remote-sensing pan-sharpening and an analysis-ready pipeline, implemented from first principles."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

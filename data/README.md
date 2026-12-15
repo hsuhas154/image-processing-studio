@@ -4,8 +4,12 @@ Nothing in this folder is committed except this file.
 
 | Folder | Content |
 |--------|---------|
-| `raw/` | Delivered satellite products, unmodified. |
-| `processed/` | Co-located PAN/MS tile pairs cut from `raw/` (GeoTIFF plus JSON metadata). |
+| `raw/` | Delivered satellite products, unmodified, one folder each. |
+| `processed/<sensor>/` | Co-located PAN/MS tile pairs cut from `raw/` (GeoTIFF plus JSON metadata). |
+| `processed/filtered/`, `processed/pansharpened/` | Whole scenes written by `scripts/filter_scene.py` and `scripts/pansharpen_scene.py`. |
+| `processed/app_runs/` | Results saved from the app. |
+
+Everything under `processed/` can be made again from `raw/`.
 
 ## Supported sensors
 
@@ -26,12 +30,28 @@ is used to sharpen the six 20 m bands to 10 m. Products must be unzipped. Multi-
 (Airbus `R1C2`, `R2C1`, ... files) are not supported directly; use a single-tile product or
 mosaic the tiles first.
 
+## Where to get products
+
+* **Landsat 8/9 and Landsat 7**: free from the USGS, for example through
+  [EarthExplorer](https://earthexplorer.usgs.gov/) (Collection 2 Level-1, all bands).
+* **Sentinel-2**: free from the [Copernicus Data Space Ecosystem](https://dataspace.copernicus.eu/)
+  (Level-1C or Level-2A, the whole SAFE folder).
+* **SPOT 6/7 and Pleiades Neo**: commercial products from Airbus; Airbus also offers sample
+  products. Check the licence before publishing anything made from them.
+
+The folder's name does not matter: the sensor is recognised from the files inside it.
+
 ## Products in this workspace
 
 | Folder under `raw/` | Sensor key | Scene |
 |---------------------|------------|-------|
 | `spot6_la_crau_2024/` | `spot6_7` | SPOT 6 ortho, La Crau (France), 2024-04-21 |
 | `pleiades_neo4_2024/` | `pleiades_neo` | Pleiades Neo 4, sensor geometry, 2024-01-24 |
+| `landsat8_la_crau_2024/` | `landsat8_9_oli` | Landsat 8 OLI, path 196 row 30, Level-1, 2024-05-09 |
+| `sentinel2_l1c_la_crau_2024/` | `sentinel2_l1c` | Sentinel-2B, tile 31TFJ, Level-1C, 2024-04-21 |
+
+All four cover La Crau, near Salon-de-Provence; Pleiades Neo overlaps the northern part of the SPOT
+scene.
 
 JPEG 2000 files need a GDAL build with the JP2OpenJPEG driver (provided by the conda-forge
 packages in `environment.yml`).
@@ -39,12 +59,22 @@ packages in `environment.yml`).
 ## Cutting tiles
 
 ```bash
-python scripts/make_tiles.py --sensor spot6_7 --product-dir data/raw/spot6_la_crau_2024
-python scripts/make_tiles.py --sensor pleiades_neo --product-dir data/raw/pleiades_neo4_2024
+python scripts/make_tiles.py --product-dir data/raw/<product>
 ```
 
-Options: `--size` (MS tile size, default 256, giving a 1024 x 1024 PAN tile), `--center ROW COL`
-(repeatable), `--random N --seed S`, `--max-nodata` (fraction of empty MS pixels allowed).
+cuts a tile at the middle of the scene; the sensor is recognised from the product's files. The
+tiles the notebooks use come from the four products above:
+
+```bash
+python scripts/make_tiles.py --product-dir data/raw/spot6_la_crau_2024
+python scripts/make_tiles.py --product-dir data/raw/pleiades_neo4_2024
+python scripts/make_tiles.py --product-dir data/raw/landsat8_la_crau_2024 --center 2249 4582
+python scripts/make_tiles.py --product-dir data/raw/sentinel2_l1c_la_crau_2024 --size 384 --center 3409 3512
+```
+
+Options: `--size` (MS tile side, default 256: a 1024 x 1024 PAN tile at ratio 4, 512 x 512 at
+ratio 2), `--center ROW COL` (repeatable), `--random N --seed S`, `--max-nodata` (share of empty MS
+pixels allowed), `--sensor` (when the files fit more than one definition).
 
 Each tile pair is written to `processed/<sensor>/` as `<name>_pan.tif`, `<name>_ms.tif` and
 `<name>.json` (plus `<name>_hr.tif` with the 10 m bands for Sentinel-2). The JSON records the

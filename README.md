@@ -99,8 +99,8 @@ whole scene. The sensor names above open the [reports](docs/reports/README.md) o
 
 **Pan-sharpening** (`ipstudio.fusion.pansharpening`, `ipstudio.evaluation.wald`)
 
-* Ten methods in one formula: PCA, adaptive Gram-Schmidt, a trous, DWT and filters matched to the
-  sensor, with additive, regression or proportional gains.
+* Nine methods in one formula, compared with plain interpolation: PCA, adaptive Gram-Schmidt,
+  a trous, DWT and filters matched to the sensor, with additive, regression or proportional gains.
 * The blur between the delivered PAN and MS images is measured from the images themselves, and the
   offset between their grids is honoured.
 * Scored by Wald's protocol (ERGAS, SAM, Q, detail, NDVI error) and at full resolution (QNR,
@@ -114,22 +114,27 @@ One memory policy ([configs/processing.yaml](configs/processing.yaml): 10 GB, ne
 estimates each operation's peak memory and processes the image whole when it fits, otherwise
 block by block with a halo equal to the kernel reach; for local operations both give the same
 result. The full 1.44-gigapixel Pleiades Neo PAN band is filtered in about 72 seconds using
-about 2 GB of memory. For example:
+about 2 GB of memory. Any product, with any preset from [configs/filters.yaml](configs/filters.yaml):
 
 ```bash
-python scripts/filter_scene.py --product-dir data/raw/spot6_la_crau_2024 --component pan --preset highboost_gaussian
+python scripts/filter_scene.py --product-dir data/raw/<product> --preset <preset>
+python scripts/filter_scene.py --product-dir data/raw/pleiades_neo4_2024 --preset highboost_gaussian
 ```
 
-Filter presets are in [configs/filters.yaml](configs/filters.yaml). Whole scenes are pan-sharpened
-the same way; the full Pleiades Neo scene (1.44 gigapixels, six bands) takes about 7.5 minutes and
-6 GB:
+Whole scenes are pan-sharpened the same way; the full Pleiades Neo scene (1.44 gigapixels, six
+bands) takes about 7.5 minutes and 6 GB:
 
 ```bash
-python scripts/pansharpen_scene.py --sensor spot6_7 --product-dir data/raw/spot6_la_crau_2024
+python scripts/pansharpen_scene.py --product-dir data/raw/<product>
+python scripts/pansharpen_scene.py --product-dir data/raw/pleiades_neo4_2024
 ```
 
-**Interactive app**: Scene Browser, Data Explorer, Spatial Domain, Frequency Domain, Restoration,
-Image Fusion, Pan-Sharpening and Features pages.
+Both scripts recognise the sensor from the product's files; `--help` lists their options.
+`filter_scene.py` filters the PAN band; Sentinel-2 has none, so give it `--component hr` (its four
+10 m bands) or `--component ms`.
+
+**Interactive app**: Home, Scene Browser, Data Explorer, Spatial Domain, Frequency Domain,
+Restoration, Image Fusion, Pan-Sharpening and Features pages.
 
 **Notebooks**: [01 Image exploration](notebooks/01_image_exploration.ipynb),
 [02 Fourier transform](notebooks/02_fourier_transform.ipynb),
@@ -149,8 +154,14 @@ conda activate image-processing-studio
 
 ## Preparing data
 
-Satellite products are not part of the repository. Place them under `data/raw/` and cut
-co-located PAN/MS tiles as described in [data/README.md](data/README.md).
+Satellite products are not part of the repository: [data/README.md](data/README.md) lists the
+supported sensors and where to get their products. Place each product, unzipped, in its own folder
+under `data/raw/`. The pipeline and the whole-scene scripts read products directly; the app pages
+and the notebooks work on co-located PAN/MS tiles cut from them:
+
+```bash
+python scripts/make_tiles.py --product-dir data/raw/<product>
+```
 
 ## Running the app
 

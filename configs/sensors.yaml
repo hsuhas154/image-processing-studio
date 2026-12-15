@@ -94,11 +94,11 @@ sensors:
     nodata: 0.0
     true_color: [red, green, blue]
     false_color: [nir, red, green]
-    # No published on-orbit MTF at Nyquist found for OLI. Measured in this project (Phase 3,
-    # 2026-12-09) on LC08_L1TP_196030_20240509 against SPOT 6 PAN of 2024-04-21 with
-    # scripts/measure_mtf.py: 0.263 (IQR 0.258 to 0.279, 5 windows of 2 km near Salon-de-
-    # Provence). Spectral differences between the two PAN bands bias the method low (it read
-    # 0.15 to 0.37 on Sentinel-2B, published 0.27), so this is a lower bound. MS not measured.
+    # No published on-orbit MTF at Nyquist found for OLI. Measured in this project (2026-12-09)
+    # on LC08_L1TP_196030_20240509 against SPOT 6 PAN of 2024-04-21 with scripts/measure_mtf.py:
+    # 0.263 (IQR 0.258 to 0.279, 5 windows of 2 km near Salon-de-Provence). Spectral differences
+    # between the two PAN bands bias the method low (it read 0.15 to 0.37 on Sentinel-2B,
+    # published 0.27), so this is a lower bound. MS not measured.
     # Products are not deconvolved.
     mtf:
       pan: 0.26

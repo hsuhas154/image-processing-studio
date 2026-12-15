@@ -4,7 +4,7 @@
 
 region:
   size: 512          # side in MS pixels
-  row: null          # corner on the MS grid; null: the centre of the scene
+  row: null          # top-left corner on the MS grid; null: the middle of the scene
   col: null
 
 corrections:
