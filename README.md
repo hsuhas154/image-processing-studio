@@ -55,7 +55,8 @@ deblur, align, sharpen, present, use, score. Three ideas hold it together:
 ERGAS is the relative error over all bands (0 is best): the first two columns against the known answer
 of a degraded copy, the last two against the undamaged result. Every run writes the sharpened bands,
 an NDVI map, a picture, all scores, its settings and a report with figures. `--full-scene` adds the
-whole scene. The sensor names above open the [reports](docs/reports/README.md) of these runs.
+whole scene. The sensor names above open the [reports](docs/reports/README.md) of these runs. The
+app's Pipeline page runs the same chain on a region you choose.
 
 ## What works so far
 
@@ -133,8 +134,11 @@ Both scripts recognise the sensor from the product's files; `--help` lists their
 `filter_scene.py` filters the PAN band; Sentinel-2 has none, so give it `--component hr` (its four
 10 m bands) or `--component ms`.
 
-**Interactive app**: Home, Scene Browser, Data Explorer, Spatial Domain, Frequency Domain,
-Restoration, Image Fusion, Pan-Sharpening and Features pages.
+**Interactive app**: Home; Pipeline (the whole chain on a region chosen on the scene's preview,
+with the damage test, downloads and a saved run like the command line's) and Experiments (saved
+pipeline runs, two side by side, and every study's tables and figures); Scene Browser and Data
+Explorer; Spatial Domain, Frequency Domain, Restoration, Image Fusion, Pan-Sharpening and Features.
+Every page can save its settings as YAML, and the Pipeline page reads them back.
 
 **Notebooks**: [01 Image exploration](notebooks/01_image_exploration.ipynb),
 [02 Fourier transform](notebooks/02_fourier_transform.ipynb),
