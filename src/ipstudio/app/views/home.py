@@ -5,56 +5,20 @@ from __future__ import annotations
 import pandas as pd
 import streamlit as st
 
-STAGES = [
-    (
-        "S1",
-        "Radiometric inspection",
-        "Histograms, contrast stretch, gamma",
-        "Is the dynamic range used? Any saturated or empty pixels?",
-    ),
-    (
-        "S2",
-        "Spectral diagnosis",
-        "Fourier spectrum, band-stop and notch filters",
-        "Is there periodic striping from the detector array?",
-    ),
-    (
-        "S3",
-        "Restoration",
-        "Degradation model, inverse and Wiener filtering",
-        "How much of the resolution lost to optics can be recovered?",
-    ),
-    (
-        "S4",
-        "Co-registration check",
-        "SIFT, Harris, phase correlation",
-        "Are PAN and MS aligned to sub-pixel accuracy?",
-    ),
-    (
-        "S5",
-        "Pan-sharpening",
-        "PCA, a trous wavelet, Fourier high-pass injection",
-        "How much detail can be injected without distorting the spectra?",
-    ),
-    (
-        "S6",
-        "Visual enhancement",
-        "High-boost filtering, equalization",
-        "What is the clearest product for a human interpreter?",
-    ),
-    (
-        "S7",
-        "Downstream value",
-        "Edges, corners, HOG, SIFT, NDVI",
-        "Does fusion make features more detectable, and does NDVI survive?",
-    ),
-    (
-        "S8",
-        "Evaluation",
-        "PSNR, SSIM, ERGAS, SAM, Q, QNR, runtime",
-        "Which method wins on which criterion, and at what cost?",
-    ),
-]
+from ipstudio.pipeline.stages import STAGES
+
+#: How each stage of the pipeline (``ipstudio.pipeline.stages``) answers its question.
+TECHNIQUES = {
+    "S1": "Value statistics of every band: levels used, saturated and empty pixels",
+    "S2": "Fourier spectrum, peaks against their local background, fitted sinusoids subtracted",
+    "S3": "Blur measured from the PAN and MS images; Wiener deblurring tried where the answer "
+    "is known",
+    "S4": "Each band against a prediction from the PAN and the other bands; sub-pixel shifts",
+    "S5": "PAN detail injected through a filter matched to the measured blur, regression gains",
+    "S6": "Percentile stretch and high-boost filter, for display only",
+    "S7": "NDVI and SIFT keypoints, on a degraded copy whose right answer is known",
+    "S8": "Wald's protocol (ERGAS, SAM, Q, detail) and full-resolution QNR and consistency",
+}
 
 
 def render() -> None:
@@ -68,11 +32,23 @@ def render() -> None:
         "measures what every stage contributes."
     )
     st.subheader("The processing chain")
-    table = pd.DataFrame(STAGES, columns=["Stage", "Step", "Techniques", "Question answered"])
+    table = pd.DataFrame(
+        [(s.key, s.title, s.question, TECHNIQUES[s.key]) for s in STAGES],
+        columns=["Stage", "Step", "Question", "How"],
+    )
     st.dataframe(table, hide_index=True, width="stretch")
     st.info(
         "Quantitative stages keep pixel values physically meaningful. Visual enhancement "
-        "(stretching, high-boost, equalization) is applied only to display products and never "
-        "feeds back into measurements such as NDVI or quality metrics."
+        "(stretching, high-boost) is applied only to display products and never feeds back into "
+        "measurements such as NDVI or quality metrics. Stripes, blur and alignment are corrected "
+        "only when their measurement shows a need."
+    )
+    st.markdown(
+        "The whole chain runs on any delivered product from the command line, and writes a "
+        "report with figures and scores:"
+    )
+    st.code(
+        "python -m ipstudio.pipeline data/raw/<product> --window <row> <column> --damage-test",
+        language="bash",
     )
     st.caption("Every technique is also available on its own from the pages in the sidebar.")
