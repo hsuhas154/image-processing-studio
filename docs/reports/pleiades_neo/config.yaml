@@ -1,7 +1,7 @@
 region:
   size: 512
-  row: null
-  col: null
+  row: 3584
+  col: 5608
 corrections:
   stripes: auto
   deblur: auto

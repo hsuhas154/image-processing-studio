@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import csv
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,7 @@ from ipstudio.core.provenance import provenance
 from ipstudio.core.types import Raster
 from ipstudio.io.image_io import write_image
 from ipstudio.io.raster_io import write_geotiff
+from ipstudio.pipeline.config import RegionSettings
 from ipstudio.pipeline.damage import DamageTest
 from ipstudio.pipeline.figures import (
     checks_figure,
@@ -228,7 +230,9 @@ def save_run(
     if scene is not None:
         record["scene"] = scene
     (folder / "run.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
-    save_config(run.config, folder / "config.yaml")
+    row, col, size, _ = tile.ms_window  # the region used, also when the settings left it open
+    placed = RegionSettings(size=size, row=row, col=col)
+    save_config(replace(run.config, region=placed), folder / "config.yaml")
     report = folder / "report.md"
     report.write_text(_report(run, test, record, figures), encoding="utf-8")
     return report

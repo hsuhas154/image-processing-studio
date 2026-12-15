@@ -265,6 +265,7 @@ def test_command_line_writes_a_complete_run(product, tmp_path, monkeypatch, caps
     # The saved settings repeat the run.
     again = from_dict(PipelineConfig, yaml.safe_load((folder / "config.yaml").read_text()))
     assert again.region.size == 256
+    assert (again.region.row, again.region.col) == tuple(record["ms_window"][:2])
     assert cli.main([str(tmp_path / "nowhere")]) == 2
 
 
