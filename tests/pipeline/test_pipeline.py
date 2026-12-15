@@ -266,3 +266,22 @@ def test_command_line_writes_a_complete_run(product, tmp_path, monkeypatch, caps
     again = from_dict(PipelineConfig, yaml.safe_load((folder / "config.yaml").read_text()))
     assert again.region.size == 256
     assert cli.main([str(tmp_path / "nowhere")]) == 2
+
+
+def test_the_command_line_repeats_the_settings():
+    from ipstudio.pipeline.config import SharpeningSettings, command_line
+
+    base = PipelineConfig()
+    assert (
+        command_line("scene", base, defaults=base) == "python -m ipstudio.pipeline data/raw/scene"
+    )
+    placed = replace(base, region=RegionSettings(size=256, row=10, col=20))
+    method = replace(placed, sharpening=SharpeningSettings(method="PCA + a trous"))
+    assert command_line("scene", method, damage_test=True, defaults=base) == (
+        "python -m ipstudio.pipeline data/raw/scene --window 10 20 --size 256 "
+        "--method 'PCA + a trous' --damage-test"
+    )
+    stronger = replace(placed, sharpening=SharpeningSettings(strength=1.2))
+    assert command_line("scene", stronger, defaults=base).endswith(
+        "--size 256 --config pipeline_settings.yaml"
+    )

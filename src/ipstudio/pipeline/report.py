@@ -16,27 +16,28 @@ import json
 from pathlib import Path
 from typing import Any
 
-import matplotlib
-import numpy as np
-from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 
 from ipstudio.core.config import save_config
 from ipstudio.core.provenance import provenance
 from ipstudio.core.types import Raster
-from ipstudio.frequency.fft_engine import analysis_amplitude
 from ipstudio.io.image_io import write_image
 from ipstudio.io.raster_io import write_geotiff
 from ipstudio.pipeline.damage import DamageTest
+from ipstudio.pipeline.figures import (
+    checks_figure,
+    damage_panels,
+    overview_panels,
+    panel_figure,
+    zoom_panels,
+)
 from ipstudio.pipeline.runner import PipelineRun
 from ipstudio.pipeline.stages import all_bands
-from ipstudio.visualization.display import linear_stretch, percentile_limits, to_uint8
+from ipstudio.visualization.display import to_uint8
 from ipstudio.visualization.plots import label_collisions
 
-__all__ = ["save_run"]
+__all__ = ["FULL", "REDUCED", "save_run", "score_rows"]
 
-ZOOM = 192
-COLOURS = {"interpolated": "#8a8a8a", "sharpened": "#00891a"}
 #: Scores of the report: name, explanation, and whether a low value is good.
 REDUCED = (
     ("ERGAS", "relative error of all bands", True),
@@ -52,12 +53,6 @@ FULL = (
 )
 
 
-def _figure(panels: int, width: float = 3.4, height: float = 3.75) -> tuple[Figure, list]:
-    fig = Figure(figsize=(width * panels, height), layout="constrained")
-    FigureCanvasAgg(fig)  # drawn without a window, whatever the caller's setup
-    return fig, list(np.atleast_1d(fig.subplots(1, panels)))
-
-
 def _save(fig: Figure, path: Path) -> str:
     problems = label_collisions(fig)
     if problems:
@@ -66,137 +61,8 @@ def _save(fig: Figure, path: Path) -> str:
     return path.name
 
 
-def _show(axes: list, images: list[tuple[str, np.ndarray]]) -> None:
-    for ax, (title, image) in zip(axes, images, strict=True):
-        ax.imshow(image, cmap="gray", vmin=0, vmax=1)  # averages when it has to shrink
-        ax.set_title(title, fontsize=9)
-        ax.axis("off")
-
-
-def _colour(run: PipelineRun, image: np.ndarray) -> np.ndarray:
-    """Three of the MS bands as a picture, all on the interpolated image's range.
-
-    Natural colours where the MS image has them; Sentinel-2's 20 m bands get an infrared view.
-    """
-    names = list(run.tile.ms.band_names)
-    wanted = run.sensor.true_color
-    if not set(wanted) <= set(names):
-        wanted = ("swir1", "nir_narrow", "red_edge1")
-    index = [names.index(b) for b in wanted]
-    limits = percentile_limits(run.results.get("interpolated")[:, :, index], per_band=True)
-    return linear_stretch(image[:, :, index], *limits)
-
-
-def _grey(image: np.ndarray) -> np.ndarray:
-    return linear_stretch(image, *percentile_limits(image))
-
-
-def _vegetation(index: np.ndarray) -> np.ndarray:
-    return matplotlib.colormaps["RdYlGn"](np.clip(index / 2 + 0.5, 0, 1))[:, :, :3]
-
-
-def _busiest(pan: np.ndarray, side: int) -> tuple[slice, slice]:
-    """Crop with the most contrast, so that the zoom shows something worth seeing."""
-    best, where = -1.0, (0, 0)
-    for row in range(0, pan.shape[0] - side + 1, side):
-        for col in range(0, pan.shape[1] - side + 1, side):
-            spread = float(pan[row : row + side, col : col + side].std())
-            if spread > best:
-                best, where = spread, (row, col)
-    return tuple(slice(w, w + side) for w in where)
-
-
-def _overview(run: PipelineRun, folder: Path) -> str:
-    get = run.results.get
-    fig, axes = _figure(5)
-    _show(
-        axes,
-        [
-            ("PAN", _grey(get("pan"))),
-            ("MS, interpolated", _colour(run, get("interpolated"))),
-            ("Sharpened", _colour(run, get("sharpened"))),
-            ("Picture (display only)", get("picture")),
-            ("NDVI, red -1 to green +1", _vegetation(get("ndvi"))),
-        ],
-    )
-    return _save(fig, folder / "overview.png")
-
-
-def _zoom(run: PipelineRun, folder: Path) -> str:
-    get = run.results.get
-    cut = _busiest(get("pan"), min(ZOOM, *get("pan").shape))
-    fig, axes = _figure(5)
-    _show(
-        axes,
-        [
-            ("PAN", _grey(get("pan"))[cut]),
-            ("MS, interpolated", _colour(run, get("interpolated"))[cut]),
-            ("Sharpened", _colour(run, get("sharpened"))[cut]),
-            ("Picture (display only)", get("picture")[cut]),
-            ("NDVI", _vegetation(get("ndvi"))[cut]),
-        ],
-    )
-    return _save(fig, folder / "zoom.png")
-
-
-def _checks(run: PipelineRun, folder: Path) -> str:
-    """Spectrum with the patterns found, and the position of every band."""
-    fig, (left, right) = _figure(2, width=5.2, height=4.4)
-    amplitude = np.fft.fftshift(analysis_amplitude(run.results.get("pan_as_delivered"))[0])
-    left.imshow(_grey(np.log1p(amplitude)), cmap="gray", extent=(-0.5, 0.5, 0.5, -0.5))
-    peaks = run.results.get("peaks")
-    for peak in peaks:
-        for sign in (1, -1):
-            left.plot(
-                sign * peak.fv, sign * peak.fu, "o", ms=13, mfc="none", mec="#f47230", mew=1.6
-            )
-    left.set_title(f"Spectrum of the PAN (periodic patterns: {len(peaks)})", fontsize=10)
-    left.set_xlabel("cycles per pixel, right")
-    left.set_ylabel("cycles per pixel, down")
-
-    threshold = run.config.corrections.shift_px
-    names = run.tile.ms.band_names
-    for row, shift in enumerate(run.results.get("alignment").bands):
-        if shift is not None:
-            colour = "#f47230" if shift.matters(threshold) else "#00891a"
-            right.errorbar(
-                shift.size, row, xerr=shift.error, fmt="o", color=colour, ms=7, capsize=3
-            )
-    right.axvline(threshold, color="black", lw=1, ls="--")
-    right.set_yticks(range(len(names)), names)
-    right.set_ylim(len(names) - 0.4, -0.6)
-    right.set_xlim(left=-0.02, right=max(right.get_xlim()[1], 1.5 * threshold))
-    right.set_xlabel("shift, MS pixels (dashed: correct above this)")
-    right.set_title("Position of every band", fontsize=10)
-    right.spines[["top", "right"]].set_visible(False)
-    return _save(fig, folder / "checks.png")
-
-
-def _damage_figure(test: DamageTest, folder: Path) -> str:
-    clean, ignored, repaired = (
-        r.results.get("sharpened") for r in (test.clean, test.ignored, test.repaired)
-    )
-    cut = _busiest(test.clean.results.get("pan"), min(ZOOM, *clean.shape[:2]))
-    errors = [x.mean(axis=2) - clean.mean(axis=2) for x in (ignored, repaired)]
-    scale = float(np.percentile(np.abs(errors[0]), 99)) or 1.0
-    fig, axes = _figure(5)
-    _show(
-        axes,
-        [
-            ("Clean region, sharpened", _colour(test.clean, clean)[cut]),
-            ("Damaged, not corrected", _colour(test.clean, ignored)[cut]),
-            ("Damaged, corrected", _colour(test.clean, repaired)[cut]),
-            (
-                f"Error, not corrected (±{scale:.4f})",
-                np.clip(0.5 + errors[0] / scale / 2, 0, 1)[cut],
-            ),
-            ("Error, corrected (same scale)", np.clip(0.5 + errors[1] / scale / 2, 0, 1)[cut]),
-        ],
-    )
-    return _save(fig, folder / "damage_test.png")
-
-
-def _score_rows(run: PipelineRun) -> list[dict[str, Any]]:
+def score_rows(run: PipelineRun) -> list[dict[str, Any]]:
+    """List the scores of a run, before and after sharpening, with what each means."""
     scores = run.results.get("scores")
     rows = []
     for scale, entries in (("reduced", REDUCED), ("full", FULL)):
@@ -277,7 +143,7 @@ def _report(run: PipelineRun, test: DamageTest | None, record: dict, figures: di
                 f"{r['interpolated']:.3f}",
                 f"{r['sharpened']:.3f}",
             ]
-            for r in _score_rows(run)
+            for r in score_rows(run)
         ],
     )
     if test is not None:
@@ -327,12 +193,12 @@ def save_run(
         path.mkdir(parents=True, exist_ok=True)
 
     figures = {
-        "overview": _overview(run, images),
-        "zoom": _zoom(run, images),
-        "checks": _checks(run, images),
+        "overview": _save(panel_figure(overview_panels(run)), images / "overview.png"),
+        "zoom": _save(panel_figure(zoom_panels(run)), images / "zoom.png"),
+        "checks": _save(checks_figure(run), images / "checks.png"),
     }
     if test is not None:
-        figures["damage"] = _damage_figure(test, images)
+        figures["damage"] = _save(panel_figure(damage_panels(test)), images / "damage_test.png")
 
     tile = run.tile
     place = {"transform": tile.pan.transform, "crs": tile.pan.crs}
@@ -343,7 +209,7 @@ def save_run(
     )
     write_image(products / "picture.png", to_uint8(run.results.get("picture")))
 
-    rows = _score_rows(run)
+    rows = score_rows(run)
     with (folder / "scores.csv").open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
         writer.writeheader()

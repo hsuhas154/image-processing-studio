@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import shlex
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 
@@ -18,6 +19,7 @@ __all__ = [
     "RegionSettings",
     "SharpeningSettings",
     "VisualSettings",
+    "command_line",
     "load_pipeline_config",
 ]
 
@@ -113,3 +115,38 @@ class PipelineConfig:
 def load_pipeline_config(path: str | Path = CONFIG_DIR / "pipeline.yaml") -> PipelineConfig:
     """Read the settings from a YAML file."""
     return load_config(path, PipelineConfig)
+
+
+def command_line(
+    product: str,
+    config: PipelineConfig,
+    *,
+    damage_test: bool = False,
+    defaults: PipelineConfig | None = None,
+    settings_file: str = "pipeline_settings.yaml",
+) -> str:
+    """Return the command that runs ``config`` on ``data/raw/<product>``.
+
+    Region and method are given as options. Any other setting that differs from ``defaults``
+    (``configs/pipeline.yaml``) needs the settings saved as ``settings_file`` and passed with
+    ``--config``.
+    """
+    defaults = defaults or load_pipeline_config()
+    parts = ["python", "-m", "ipstudio.pipeline", f"data/raw/{product}"]
+    region = config.region
+    if region.row is not None:
+        parts += ["--window", str(region.row), str(region.col)]
+    if region.size != defaults.region.size:
+        parts += ["--size", str(region.size)]
+    if config.sharpening.method != defaults.sharpening.method:
+        parts += ["--method", config.sharpening.method]
+    rest = replace(
+        config,
+        region=defaults.region,
+        sharpening=replace(config.sharpening, method=defaults.sharpening.method),
+    )
+    if rest != defaults:
+        parts += ["--config", settings_file]
+    if damage_test:
+        parts.append("--damage-test")
+    return shlex.join(parts)
