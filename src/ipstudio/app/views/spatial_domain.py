@@ -15,7 +15,12 @@ import matplotlib.pyplot as plt
 import numpy as np
 import streamlit as st
 
-from ipstudio.app.components import detail_view, select_image_source
+from ipstudio.app.components import (
+    detail_view,
+    select_image_source,
+    settings_sidebar,
+    with_settings_export,
+)
 from ipstudio.app.processing import (
     Selection,
     choose_component,
@@ -85,6 +90,7 @@ class Plan:
     spatial_filter: SpatialFilter | None = None
 
 
+@with_settings_export("Spatial Domain")
 def render() -> None:
     """Draw the Spatial Domain page."""
     st.title("Spatial Domain")
@@ -113,7 +119,7 @@ def render() -> None:
 
 def _sidebar_controls(selection: Selection, pair: TilePair | None) -> Plan | None:
     """Operation widgets; returns the configured operation (``None`` if it cannot run)."""
-    sb = st.sidebar
+    sb = settings_sidebar()
     sb.subheader("Operation")
     group = sb.radio("Group", ["Intensity", "Filters"], horizontal=True)
     image = selection.raster.data

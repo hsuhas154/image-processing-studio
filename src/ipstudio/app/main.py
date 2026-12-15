@@ -11,11 +11,13 @@ import streamlit as st
 
 from ipstudio.app.views import (
     data_explorer,
+    experiments,
     features,
     frequency_domain,
     home,
     image_fusion,
     pan_sharpening,
+    pipeline,
     restoration,
     scene_browser,
     spatial_domain,
@@ -28,6 +30,10 @@ def main() -> None:
     pages = {
         "Overview": [
             st.Page(home.render, title="Home", url_path="home", default=True),
+        ],
+        "Pipeline": [
+            st.Page(pipeline.render, title="Pipeline", url_path="pipeline"),
+            st.Page(experiments.render, title="Experiments", url_path="experiments"),
         ],
         "Data": [
             st.Page(scene_browser.render, title="Scene Browser", url_path="scenes"),

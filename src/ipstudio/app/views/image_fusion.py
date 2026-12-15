@@ -18,7 +18,12 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from ipstudio.app.components import ImageSource, select_image_source
+from ipstudio.app.components import (
+    ImageSource,
+    select_image_source,
+    settings_sidebar,
+    with_settings_export,
+)
 from ipstudio.app.processing import Selection, choose_component, component_options
 from ipstudio.evaluation.fusion_metrics import edge_transfer, information_transfer
 from ipstudio.evaluation.image_quality import psnr, ssim
@@ -47,6 +52,7 @@ class Pair:
     key: str
 
 
+@with_settings_export("Image Fusion")
 def render() -> None:
     """Draw the Image Fusion page."""
     st.title("Image Fusion")
@@ -54,7 +60,7 @@ def render() -> None:
     if source is None:
         st.info("Choose a satellite tile pair or upload an image in the sidebar.")
         return
-    sb = st.sidebar
+    sb = settings_sidebar()
     mode = sb.radio("Image pair", MODES)
     pair = _focus_pair(source) if mode == MODES[0] else _band_pair(source)
     if pair is None:
@@ -87,7 +93,7 @@ def _central(image: np.ndarray, side: int) -> np.ndarray:
 
 
 def _region() -> int:
-    return st.sidebar.select_slider("Region (pixels)", options=(256, 512, 1024), value=512)
+    return settings_sidebar().select_slider("Region (pixels)", options=(256, 512, 1024), value=512)
 
 
 def _focus_pair(source: ImageSource) -> Pair | None:
@@ -97,7 +103,7 @@ def _focus_pair(source: ImageSource) -> Pair | None:
         if source.tile_pair is not None
         else Selection(source.label, source.image)
     )
-    sb = st.sidebar
+    sb = settings_sidebar()
     side = _region()
     blur = sb.select_slider(
         "Blur of the soft part (px)", options=(0.5, 1.0, 2.0, 3.0, 4.0), value=2.0
@@ -149,7 +155,7 @@ def _band_pair(source: ImageSource) -> Pair | None:
     if not bands:
         st.info("This image has one band. Choose a tile pair, or upload one with several bands.")
         return None
-    sb = st.sidebar
+    sb = settings_sidebar()
     names = list(bands)
     first = sb.selectbox("First band", names, index=_starting_with(names, "red"))
     shape = np.shape(bands[first].raster.data)

@@ -20,7 +20,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from ipstudio.app.components import select_image_source
+from ipstudio.app.components import select_image_source, settings_sidebar, with_settings_export
 from ipstudio.core.types import Raster
 from ipstudio.evaluation.wald import (
     ReducedPair,
@@ -81,6 +81,7 @@ class Scene:
         return self.pan, self.ms, self.geometry
 
 
+@with_settings_export("Pan-Sharpening")
 def render() -> None:
     """Draw the Pan-Sharpening page."""
     st.title("Pan-Sharpening")
@@ -92,7 +93,7 @@ def render() -> None:
         )
         return
     scene = _scene(source.label, source.tile_pair)
-    sb = st.sidebar
+    sb = settings_sidebar()
     sb.subheader("Sharpening")
     method = sb.selectbox("Method", list(METHODS), index=list(METHODS).index(DEFAULT))
     strength = 1.0
@@ -144,8 +145,12 @@ def _scene(label: str, _pair: TilePair) -> Scene:
 
 
 def _run(scene: Scene, method: str, strength: float, reduced: bool) -> np.ndarray:
+    """Sharpen; overshoot below zero beside bright edges is set to 0, as in the pipeline.
+
+    A negative reflectance does not exist, and an NDVI made from one is nonsense.
+    """
     pan, ms, geometry = scene.inputs(reduced)
-    return pansharpen(pan, ms, geometry, method, strength=strength)
+    return np.maximum(pansharpen(pan, ms, geometry, method, strength=strength), 0.0)
 
 
 @st.cache_data(max_entries=6, show_spinner="Sharpening...")
@@ -405,6 +410,10 @@ def _downloads(
     reduced: bool,
 ) -> None:
     st.subheader("Save output")
+    st.caption(
+        "Reflectance cannot be negative: overshoot below zero beside bright edges is set to 0 in "
+        "every result, as in the pipeline."
+    )
     cols = st.columns(2)
     cols[0].download_button(
         "Image as shown (PNG)",

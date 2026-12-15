@@ -8,12 +8,15 @@ from ipstudio.app.components import (
     band_statistics,
     image_grid,
     select_image_source,
+    settings_sidebar,
     show_tile_pair,
+    with_settings_export,
 )
 from ipstudio.core.types import Raster
 from ipstudio.visualization.display import composite, fit_for_display, percentile_stretch
 
 
+@with_settings_export("Data Explorer")
 def render() -> None:
     """Draw the data explorer page."""
     st.title("Data Explorer")
@@ -22,9 +25,8 @@ def render() -> None:
         st.info("Choose a satellite tile pair or upload an image in the sidebar.")
         return
 
-    with st.sidebar:
-        st.subheader("Display stretch")
-        low, high = st.slider("Percentile range", 0.0, 100.0, (2.0, 98.0), step=0.5)
+    st.sidebar.subheader("Display stretch")
+    low, high = settings_sidebar().slider("Percentile range", 0.0, 100.0, (2.0, 98.0), step=0.5)
 
     if source.tile_pair is not None:
         show_tile_pair(source.tile_pair, low, high)

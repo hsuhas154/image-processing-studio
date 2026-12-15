@@ -18,7 +18,12 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from ipstudio.app.components import detail_view, select_image_source
+from ipstudio.app.components import (
+    detail_view,
+    select_image_source,
+    settings_sidebar,
+    with_settings_export,
+)
 from ipstudio.app.processing import (
     Selection,
     choose_component,
@@ -80,6 +85,7 @@ WELCH_TILE = 1024
 FREQUENCY_FORMAT = "%.3f"
 
 
+@with_settings_export("Frequency Domain")
 def render() -> None:
     """Draw the Frequency Domain page."""
     st.title("Frequency Domain")
@@ -102,7 +108,7 @@ def render() -> None:
         return
     reach = operation.reach(settings.tolerance)
     # The fitted-sinusoid removal evaluates its model exactly up to the borders: no padding.
-    pad_by_reach = isinstance(operation, InterferenceRemoval) or st.sidebar.checkbox(
+    pad_by_reach = isinstance(operation, InterferenceRemoval) or settings_sidebar().checkbox(
         "Pad by the filter's reach",
         value=True,
         help="Without padding, the FFT treats the image as periodic and opposite edges leak "
@@ -144,7 +150,7 @@ def _sidebar_controls(
     image: np.ndarray, settings: FFTSettings, image_key: str
 ) -> tuple[FrequencyOperation | None, str]:
     """Operation and parameter widgets; returns the configured operation."""
-    sb = st.sidebar
+    sb = settings_sidebar()
     sb.subheader("Operation")
     name = sb.selectbox("Type", OPERATIONS, index=4)
     representation = settings.representation
@@ -282,7 +288,7 @@ def _notch_controls(
     image: np.ndarray, settings: FFTSettings, image_key: str, representation: str
 ) -> FrequencyOperation | None:
     """Detect periodic noise, let the user choose peaks and method; ``None`` if nothing to do."""
-    sb = st.sidebar
+    sb = settings_sidebar()
     method = sb.radio(
         "Removal method",
         REMOVAL_METHODS,

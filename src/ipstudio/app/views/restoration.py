@@ -21,7 +21,12 @@ from dataclasses import dataclass, field
 import numpy as np
 import streamlit as st
 
-from ipstudio.app.components import detail_view, select_image_source
+from ipstudio.app.components import (
+    detail_view,
+    select_image_source,
+    settings_sidebar,
+    with_settings_export,
+)
 from ipstudio.app.processing import (
     Selection,
     choose_component,
@@ -80,6 +85,7 @@ class Settings:
     notes: dict = field(default_factory=dict)
 
 
+@with_settings_export("Restoration")
 def render() -> None:
     """Draw the Restoration page."""
     st.title("Restoration")
@@ -94,7 +100,7 @@ def render() -> None:
         if source.tile_pair is not None
         else Selection(source.label, source.image)
     )
-    mode = st.sidebar.radio("Mode", MODES)
+    mode = settings_sidebar().radio("Mode", MODES)
     if mode == MODES[0]:
         _simulate(selection, policy, settings.display_max_side)
     else:
@@ -181,7 +187,7 @@ def _operation(blurs: list[Blur], settings: list[Settings]) -> BlockOperation:
 
 
 def _simulate(selection: Selection, policy, max_side: int) -> None:
-    sb = st.sidebar
+    sb = settings_sidebar()
     raster = selection.raster
     names = list(raster.band_names)
     band_name = sb.selectbox("Band", names) if len(names) > 1 else names[0]
@@ -322,7 +328,7 @@ def _sensor_mtfs(selection: Selection, spec: SensorSpec) -> list[BandMtf | None]
 
 
 def _compensate(selection: Selection, pair: TilePair | None, policy, max_side: int) -> None:
-    sb = st.sidebar
+    sb = settings_sidebar()
     sensors = load_sensors(CONFIG_DIR / "sensors.yaml")
     raster = selection.raster
     spec = sensors.get(pair.sensor) if pair is not None else None

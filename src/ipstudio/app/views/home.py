@@ -44,8 +44,9 @@ def render() -> None:
         "only when their measurement shows a need."
     )
     st.markdown(
-        "The whole chain runs on any delivered product from the command line, and writes a "
-        "report with figures and scores:"
+        "The **Pipeline** page runs the whole chain on a region of any delivered product, and "
+        "**Experiments** shows saved runs and studies. From the command line, the same chain "
+        "writes a report with figures and scores:"
     )
     st.code(
         "python -m ipstudio.pipeline data/raw/<product> --window <row> <column> --damage-test",

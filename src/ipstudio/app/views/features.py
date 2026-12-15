@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-from ipstudio.app.components import select_image_source
+from ipstudio.app.components import select_image_source, settings_sidebar, with_settings_export
 from ipstudio.app.processing import Selection, choose_component
 from ipstudio.features.corners import corner_peaks, harris_response, shi_tomasi_response
 from ipstudio.features.edges import (
@@ -63,6 +63,7 @@ MARK = np.array([1.0, 0.25, 0.1])  # marks over a grey image (orange-red)
 MARK_ON_COLOUR = np.array([0.0, 1.0, 1.0])  # over a colour image (cyan: rare on the ground)
 
 
+@with_settings_export("Features")
 def render() -> None:
     """Draw the Features page."""
     st.title("Features")
@@ -75,7 +76,7 @@ def render() -> None:
         if source.tile_pair is not None
         else Selection(source.label, source.image)
     )
-    view = st.sidebar.radio("Feature", VIEWS)
+    view = settings_sidebar().radio("Feature", VIEWS)
     if view == VIEWS[-1]:
         if source.tile_pair is None:
             st.info("Registration compares a tile pair's PAN with its MS image: choose a pair.")
@@ -192,7 +193,7 @@ def _pick(sb, label: str, options: tuple, value) -> float:
 
 
 def _edges(image: np.ndarray) -> None:
-    sb = st.sidebar
+    sb = settings_sidebar()
     method = sb.radio("Detector", ("Canny", "Gradient magnitude", "Laplacian of Gaussian"))
     if method != "Laplacian of Gaussian":  # which has its own second-derivative kernel
         operator = sb.selectbox("Derivative operator", list(OPERATORS))
@@ -235,7 +236,7 @@ def _edges(image: np.ndarray) -> None:
 
 
 def _corners(image: np.ndarray) -> None:
-    sb = st.sidebar
+    sb = settings_sidebar()
     detector = sb.radio("Detector", ("Harris", "Shi-Tomasi"))
     sigma = _pick(sb, "Window sigma (px)", SIGMAS, 1.0)
     count = _pick(sb, "Strongest corners kept", (50, 100, 200, 300, 500, 1000), 300)
@@ -272,7 +273,7 @@ def _corners(image: np.ndarray) -> None:
 
 
 def _hog(image: np.ndarray) -> None:
-    sb = st.sidebar
+    sb = settings_sidebar()
     cell = _pick(sb, "Cell size (px)", (4, 6, 8, 12, 16), 8)
     block = _pick(sb, "Block size (cells)", (1, 2, 3, 4), 3)
     orientations = _pick(sb, "Orientation bins", (6, 8, 9, 12, 18), 9)
@@ -297,7 +298,7 @@ def _hog(image: np.ndarray) -> None:
 
 
 def _sift(image: np.ndarray) -> None:
-    sb = st.sidebar
+    sb = settings_sidebar()
     limit = _pick(sb, "Strongest keypoints shown", (100, 250, 500, 1000, 2000), 500)
     contrast = _pick(sb, "Contrast threshold", (0.01, 0.02, 0.03, 0.04, 0.06, 0.08), 0.04)
     found = sift(image, contrast_threshold=contrast)
@@ -382,7 +383,7 @@ def displacement_table(
 
 def _registration(pair: TilePair, selection: Selection) -> None:
     pan, moving, grid, name = _registration_inputs(pair, selection)
-    sb = st.sidebar
+    sb = settings_sidebar()
     right = _pick(sb, "Add a known shift: right (MS px)", SHIFTS, 0.0)
     down = _pick(sb, "Add a known shift: down (MS px)", SHIFTS, 0.0)
     if right or down:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import functools
 import html
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -11,14 +12,17 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import streamlit as st
+import yaml
 
 from ipstudio.core.blocks import block_grid
-from ipstudio.core.paths import CONFIG_DIR, PROCESSED_DIR
+from ipstudio.core.paths import CONFIG_DIR, PROCESSED_DIR, RAW_DIR
+from ipstudio.core.provenance import provenance
 from ipstudio.core.statistics import HistogramAccumulator, MomentsAccumulator
 from ipstudio.core.types import Raster
 from ipstudio.io.image_io import SUPPORTED_EXTENSIONS, decode_image, encode_image
+from ipstudio.io.overview import discover_products, scene_overview
 from ipstudio.io.raster_io import RASTER_EXTENSIONS, read_raster_bytes
-from ipstudio.io.sensors import load_sensors
+from ipstudio.io.sensors import SensorSpec, load_sensors
 from ipstudio.io.tiling import TilePair, load_tile_pair
 from ipstudio.visualization.display import (
     composite,
@@ -38,9 +42,18 @@ __all__ = [
     "detail_view",
     "image_grid",
     "list_tile_pairs",
+    "outline_window",
     "pixel_exact_row",
+    "raw_products",
+    "record_setting",
+    "scene_preview",
     "select_image_source",
+    "sensors",
+    "settings_download",
+    "settings_sidebar",
+    "settings_yaml",
     "show_tile_pair",
+    "with_settings_export",
 ]
 
 
@@ -94,6 +107,7 @@ def select_image_source() -> ImageSource | None:
         if kind == "Satellite tile pair":
             key = st.selectbox("Tile pair", list(tiles))
             folder, name = tiles[key]
+            st.session_state[_SOURCE] = key
             return ImageSource(label=key, tile_pair=_load_tile_pair(str(folder), name))
         extensions = sorted({e.lstrip(".") for e in (*SUPPORTED_EXTENSIONS, *RASTER_EXTENSIONS)})
         upload = st.file_uploader("Image or raster file", type=extensions)
@@ -101,6 +115,7 @@ def select_image_source() -> ImageSource | None:
             st.caption("No tile pairs found. Create some with `scripts/make_tiles.py`.")
         if upload is None:
             return None
+        st.session_state[_SOURCE] = upload.name
         return ImageSource(label=upload.name, image=_decode_upload(upload.getvalue(), upload.name))
 
 
@@ -339,3 +354,142 @@ def detail_view(
             ]
         )
     )
+
+
+def sensors() -> dict[str, SensorSpec]:
+    """Every sensor described in ``configs/sensors.yaml``."""
+    return load_sensors(CONFIG_DIR / "sensors.yaml")
+
+
+@st.cache_data(show_spinner="Scanning data/raw for products...")
+def raw_products() -> dict[str, str]:
+    """Product folders under ``data/raw``, each with the key of its sensor."""
+    return discover_products(RAW_DIR, sensors())
+
+
+@st.cache_data(show_spinner="Reading scene preview...")
+def scene_preview(folder: str, sensor_key: str, bands: tuple[str, ...]) -> Raster:
+    """Read a whole delivered scene at reduced resolution, at most 1600 pixels on a side."""
+    return scene_overview(RAW_DIR / folder, sensors()[sensor_key], list(bands), max_size=1600)
+
+
+def outline_window(
+    image: np.ndarray, preview: Raster, ms_transform, window: tuple[int, int, int, int]
+) -> np.ndarray:
+    """Outline an MS-pixel window on a preview, mapping through both affine transforms."""
+    row, col, h, w = window
+    corners = [ms_transform * (c, r) for r, c in ((row, col), (row + h, col + w))]
+    (c0, r0), (c1, r1) = (~preview.transform * xy for xy in corners)
+    return outline_box(image, round(r0), round(c0), round(r1), round(c1))
+
+
+_SETTINGS = "_page_settings"
+_SOURCE = "_page_source"
+#: Sidebar controls whose values are settings.
+_CONTROLS = frozenset(
+    {
+        "checkbox",
+        "multiselect",
+        "number_input",
+        "radio",
+        "select_slider",
+        "selectbox",
+        "slider",
+        "toggle",
+    }
+)
+
+
+class SettingsSidebar:
+    """``st.sidebar`` that remembers what every control returned, under the control's label.
+
+    Pages use it in place of ``st.sidebar``; :func:`with_settings_export` then offers the
+    remembered values as YAML. Everything else is passed on to ``st.sidebar`` unchanged.
+    """
+
+    def __getattr__(self, name: str):
+        attribute = getattr(st.sidebar, name)
+        if name not in _CONTROLS:
+            return attribute
+
+        def control(label: str, *args, **kwargs):
+            value = attribute(label, *args, **kwargs)
+            record_setting(label, value)
+            return value
+
+        return control
+
+
+def settings_sidebar() -> SettingsSidebar:
+    """Return the sidebar, with its controls' values recorded for the settings file."""
+    return SettingsSidebar()
+
+
+def record_setting(label: str, value) -> None:
+    """Add a setting chosen outside the sidebar to the page's settings file."""
+    st.session_state.setdefault(_SETTINGS, {})[label] = value
+
+
+def with_settings_export(page: str) -> Callable[[Callable[[], None]], Callable[[], None]]:
+    """Wrap a page's ``render`` so that the sidebar offers the page's settings as YAML."""
+
+    def wrap(render: Callable[[], None]) -> Callable[[], None]:
+        @functools.wraps(render)
+        def run() -> None:
+            st.session_state[_SETTINGS] = {}
+            st.session_state[_SOURCE] = None
+            render()
+            values = st.session_state.get(_SETTINGS) or {}
+            if values:
+                settings_download(page, values, source=st.session_state.get(_SOURCE))
+
+        return run
+
+    return wrap
+
+
+def settings_yaml(page: str, settings: dict, *, source: str | None = None) -> str:
+    """Write the settings file's text: page, image, settings and the code's version."""
+    record = {"page": page}
+    if source is not None:
+        record["image"] = source
+    record["settings"] = {k: _plain(v) for k, v in settings.items()}
+    record |= {k: v for k, v in provenance().items() if k != "created_utc"}
+    return yaml.safe_dump(record, sort_keys=False, allow_unicode=True)
+
+
+def settings_download(page: str, settings: dict, *, source: str | None = None) -> None:
+    """Offer settings as YAML in the sidebar, to note or repeat a result.
+
+    Parameters
+    ----------
+    page : str
+        The page's title; also names the file.
+    settings : dict
+        Setting name to value, as the page's controls show them.
+    source : str, optional
+        The image the settings were applied to.
+    """
+    text = settings_yaml(page, settings, source=source)
+    stem = page.lower().replace(" ", "_").replace("-", "_")
+    st.sidebar.divider()
+    st.sidebar.download_button(
+        "Settings (YAML)",
+        text,
+        file_name=f"{stem}_settings.yaml",
+        mime="application/x-yaml",
+        help="The page's current settings, the image they apply to and the code version.",
+    )
+
+
+def _plain(value):
+    """YAML-friendly builtins for a setting's value."""
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, (tuple, list)):
+        return [_plain(v) for v in value]
+    if isinstance(value, dict):
+        return {str(k): _plain(v) for k, v in value.items()}
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    return str(value)

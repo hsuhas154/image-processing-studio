@@ -15,6 +15,7 @@ from dataclasses import dataclass
 import numpy as np
 import streamlit as st
 
+from ipstudio.app.components import settings_sidebar
 from ipstudio.app.runs import RunOutput, run_operation, save_output
 from ipstudio.core.blocks import BlockOperation
 from ipstudio.core.planning import MemoryPolicy
@@ -80,7 +81,7 @@ def component_options(pair: TilePair, label: str = "") -> dict[str, Selection]:
 def choose_component(pair: TilePair, label: str) -> Selection:
     """Let the user pick one of the pair's components (:func:`component_options`)."""
     options = component_options(pair, label)
-    return options[st.sidebar.selectbox("Component", list(options))]
+    return options[settings_sidebar().selectbox("Component", list(options))]
 
 
 @st.cache_resource(max_entries=1, show_spinner="Processing...")
