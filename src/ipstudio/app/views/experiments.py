@@ -55,6 +55,9 @@ def _pipeline_runs(runs: list[SavedResult]) -> None:
         st.info("No pipeline runs saved yet: use 'Save run' on the Pipeline page.")
         return
     table = pd.DataFrame([{"saved": r.created, **pipeline_summary(r.folder)} for r in runs])
+    # A run saved without the damage test has no damage scores: say so instead of "None".
+    for column in ("damaged, not corrected", "damaged, corrected"):
+        table[column] = [_two_places(v) for v in table[column]]
     st.subheader("Saved runs")
     st.dataframe(
         table,
@@ -66,13 +69,14 @@ def _pipeline_runs(runs: list[SavedResult]) -> None:
             **{
                 c: st.column_config.NumberColumn(format="%.2f")
                 for c in table.columns
-                if c.startswith(("ERGAS", "damaged"))
+                if c.startswith("ERGAS")
             },
         },
     )
     st.caption(
         "ERGAS: relative error over all bands, 0 is best. Interpolated and sharpened against "
-        "the known answer of a degraded copy; damaged against the undamaged result."
+        "the known answer of a degraded copy; damaged against the undamaged result "
+        "(no test: the run was saved without the damage test)."
     )
 
     labels = {r.label: r for r in runs}
@@ -139,23 +143,33 @@ def _compare(first: SavedResult, second: SavedResult) -> None:
         json.loads((r.folder / "run.json").read_text(encoding="utf-8")) for r in (first, second)
     ]
     found = [{s["key"]: s for s in r["stages"]} for r in records]
-    st.dataframe(
+    # A static table wraps the findings, which are sentences, so both runs read side by side.
+    st.table(
         pd.DataFrame(
             [
                 {
                     "Stage": f"{key} {found[0][key]['title']}",
-                    "(1)": f"{found[0][key]['status']}. {found[0][key]['summary']}",
-                    "(2)": f"{found[1][key]['status']}. {found[1][key]['summary']}"
-                    if key in found[1]
-                    else "",
+                    "(1)": _finding(found[0].get(key)),
+                    "(2)": _finding(found[1].get(key)),
                 }
                 for key in found[0]
             ]
         ),
         hide_index=True,
-        width="stretch",
     )
     st.divider()
+
+
+def _two_places(value: float | None) -> str:
+    """Format a damage score with two decimals, or as ``no test`` when the run has none."""
+    return "no test" if value is None or pd.isna(value) else f"{value:.2f}"
+
+
+def _finding(stage: dict | None) -> str:
+    """Format one stage of a saved run as ``result: finding``, or a dash when it is missing."""
+    if stage is None:
+        return "-"
+    return f"**{stage['status']}**: {stage['summary']}"
 
 
 def _studies(studies: list[SavedResult]) -> None:

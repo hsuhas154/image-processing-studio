@@ -36,7 +36,7 @@ def render() -> None:
         [(s.key, s.title, s.question, TECHNIQUES[s.key]) for s in STAGES],
         columns=["Stage", "Step", "Question", "How"],
     )
-    st.dataframe(table, hide_index=True, width="stretch")
+    st.table(table, hide_index=True)  # static, so the longer sentences wrap
     st.info(
         "Quantitative stages keep pixel values physically meaningful. Visual enhancement "
         "(stretching, high-boost) is applied only to display products and never feeds back into "

@@ -361,7 +361,8 @@ def _run(product: str, sensor: SensorSpec, config: PipelineConfig, damage_test: 
 def _show(result: Result) -> None:
     run = result.run
     st.subheader("What each stage found")
-    st.dataframe(
+    # A static table wraps the findings, which are sentences, instead of cutting them off.
+    st.table(
         pd.DataFrame(
             [
                 {
@@ -369,14 +370,12 @@ def _show(result: Result) -> None:
                     "Branch": s.branch,
                     "Result": s.outcome.status,
                     "Finding": s.outcome.summary,
-                    "Seconds": round(s.seconds, 1),
+                    "Seconds": f"{s.seconds:.1f}",
                 }
                 for s in run.stages
             ]
         ),
         hide_index=True,
-        width="stretch",
-        column_config={"Finding": st.column_config.TextColumn(width="large")},
     )
     st.caption(
         "Stages 2 to 4 change the data only when their measurement asks for it. Stage 6 belongs "

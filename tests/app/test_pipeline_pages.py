@@ -1,6 +1,7 @@
 """Pipeline and Experiments pages, and the settings every page can save."""
 
 import json
+import shutil
 
 import pytest
 import yaml
@@ -68,7 +69,7 @@ def test_the_pipeline_page_runs_a_region_with_the_damage_test():
     app.sidebar.checkbox[0].check().run()
     app.button[0].click().run()
     assert not app.exception
-    stages = app.dataframe[0].value
+    stages = app.table[0].value
     assert list(stages["Stage"].str[:2]) == [f"S{i}" for i in range(1, 9)]
     assert set(stages.loc[stages["Branch"] == "visual", "Stage"]) == {"S6 Present"}
     assert app.code[0].value.endswith("--size 256 --damage-test")
@@ -97,14 +98,25 @@ def test_the_experiments_page_shows_runs_and_studies(tmp_path, monkeypatch):
         "scale,score,meaning,best,interpolated,sharpened\nreduced,ERGAS,error,low,5.5,2.2\n"
     )
     (run / "report.md").write_text("# Run\n\n![Overview](figures/overview.png)\n\nText.\n")
+    older = tmp_path / "20261213_101010_pipeline_made_up"
+    shutil.copytree(run, older)
+    record = json.loads((older / "run.json").read_text())
+    (older / "run.json").write_text(json.dumps({**record, "stages": []}))
     study = tmp_path / "20261215_101500_fusion"
     study.mkdir()
     (study / "levels.csv").write_text("levels,gain\n1,3.0\n4,18.0\n")
     script = "from ipstudio.app.views import experiments\nexperiments.render()\n"
     app = AppTest.from_string(script, default_timeout=60).run()
     assert not app.exception
-    assert app.dataframe[0].value["product"].tolist() == ["made_up"]
+    runs = app.dataframe[0].value
+    assert runs["product"].tolist() == ["made_up", "made_up"]
+    assert runs["damaged, corrected"].tolist() == ["no test", "no test"]
     assert any("Missing figure" in c.value for c in app.caption)
+    compare = next(s for s in app.sidebar.selectbox if s.label == "Compare with")
+    compare.set_value(compare.options[1]).run()
+    assert not app.exception
+    findings = app.table[0].value
+    assert findings["(1)"].tolist() == ["**done**: ok"] and findings["(2)"].tolist() == ["-"]
     app.sidebar.radio[0].set_value("Studies").run()
     assert not app.exception
     assert app.dataframe[0].value["gain"].tolist() == [3.0, 18.0]

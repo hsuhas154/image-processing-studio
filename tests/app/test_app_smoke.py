@@ -12,6 +12,7 @@ def test_home_page_renders():
     app = AppTest.from_file(str(MAIN), default_timeout=30).run()
     assert not app.exception
     assert app.title[0].value == "Image Processing Studio"
+    assert app.table[0].value["Stage"].tolist() == [f"S{i}" for i in range(1, 9)]
 
 
 def test_data_explorer_renders_without_input():
