@@ -63,7 +63,9 @@ def _parse(arguments: list[str] | None) -> argparse.Namespace:
         "--damage-test", action="store_true", help="Also damage the region and repair it."
     )
     parser.add_argument(
-        "--full-scene", action="store_true", help="Also sharpen the whole scene (large file)."
+        "--full-scene",
+        action="store_true",
+        help="Also sharpen the whole scene, with the corrections the region needed (large file).",
     )
     parser.add_argument(
         "--out",
@@ -93,17 +95,9 @@ def _tell(record: StageRecord, label: str = "") -> None:
 
 
 def _whole_scene(run: PipelineRun, product: Path, folder: Path) -> dict[str, Any]:
-    """Sharpen the whole scene with what the region's run decided."""
-    changed = [
-        s.title for s in run.stages if s.key in ("S2", "S3") and s.outcome.status == "corrected"
-    ]
-    if changed:
-        summary = (
-            f"Not made: the region's PAN was corrected ({', '.join(changed)}), and these "
-            "corrections are not available for whole scenes."
-        )
-        print(f"  whole scene: {summary}")
-        return {"made": False, "summary": summary}
+    """Sharpen the whole scene with what the region's run decided, corrections included."""
+    stripes = run.stage("S2").outcome
+    deblurred = run.stage("S3").outcome.status == "corrected"
     start = time.perf_counter()
     out = folder / "products" / "scene.tif"
 
@@ -123,13 +117,24 @@ def _whole_scene(run: PipelineRun, product: Path, folder: Path) -> dict[str, Any
         band_shifts=run.results.get("alignment").corrections
         if run.stage("S4").outcome.status == "corrected"
         else None,
+        stripes=stripes.numbers["frequencies"] if stripes.status == "corrected" else None,
+        region_side=max(run.tile.pan_window[2:]),
+        deblur=run.results.get("deblurring") if deblurred else None,
         progress=progress,
+        note=lambda line: print(f"  whole scene: {line}", flush=True),
     )
     seconds = time.perf_counter() - start
     height, width = record["shape"]
+    corrected = [
+        name
+        for name, done in (("stripes removed", record["stripes"]), ("PAN deblurred", deblurred))
+        if done
+    ]
     summary = (
         f"`products/scene.tif`: {height} x {width} pixels, {len(record['bands'])} bands, "
-        f"{out.stat().st_size / 1e9:.1f} GB, made in {seconds:.0f} s. Reflectance is stored "
+        f"{out.stat().st_size / 1e9:.1f} GB, made in {seconds:.0f} s"
+        f"{' (' + ', '.join(corrected) + ', as in the region)' if corrected else ''}. "
+        "Reflectance is stored "
         f"multiplied by {record['reflectance_scale']:g}; 0 marks missing data. How much detail "
         "each band gets is measured on the whole scene here, so values differ a little from the "
         "region's own product."

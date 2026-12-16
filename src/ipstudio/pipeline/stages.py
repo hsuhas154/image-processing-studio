@@ -27,10 +27,12 @@ from ipstudio.frequency.interference import remove_interference
 from ipstudio.frequency.notch import detect_periodic_peaks
 from ipstudio.fusion.pansharpening import pansharpen
 from ipstudio.fusion.resolution import Geometry, degrade_to_ms, estimate_blur, nyquist_gain
+from ipstudio.fusion.scenes import DeblurCorrection
 from ipstudio.io.metadata import reflectance
 from ipstudio.pipeline.chain import Branch, Outcome, Stage, StageView, Status
 from ipstudio.pipeline.config import PipelineConfig, Policy
 from ipstudio.restoration.degradation import Blur
+from ipstudio.restoration.noise import power_law_spectrum, spectral_noise_sigma
 from ipstudio.restoration.wiener import wiener_filter
 from ipstudio.visualization.display import linear_stretch, percentile_limits
 
@@ -152,7 +154,7 @@ class Blurring(Stage):
     key, title = "S3", "Blur"
     question = "How blurred are the images, and does deblurring the PAN help?"
     needs = ("tile", "sensor", "pan", "ms")
-    gives = ("pan", "geometry")
+    gives = ("pan", "geometry", "deblurring")
 
     def run(self, data: StageView, config: PipelineConfig) -> Outcome:
         """Deblur only when a trial sharpening gets better."""
@@ -177,7 +179,12 @@ class Blurring(Stage):
         if mtf.restored and settings.deblur != "always":
             return Outcome("not needed", f"{text} The delivered PAN is already deblurred.", numbers)
 
-        restored = wiener_filter(pan, Blur.from_mtf(mtf.pan))
+        # The noise level and the scene's spectrum are kept, so a whole scene can get the same
+        # filter block by block.
+        blur = Blur.from_mtf(mtf.pan)
+        noise = spectral_noise_sigma(pan, blur)
+        deblurring = DeblurCorrection(blur, noise, power_law_spectrum(pan, blur, noise))
+        restored = wiener_filter(pan, blur, noise_sigma=noise, signal_spectrum=deblurring.spectrum)
         new_geometry, _ = _measure_geometry(restored, ms, tile.ratio, offset)
         before = _trial_scores(pan, ms, geometry, config)
         after = _trial_scores(restored, ms, new_geometry, config)
@@ -195,6 +202,7 @@ class Blurring(Stage):
         )
         if act:
             data["pan"], data["geometry"] = restored, new_geometry
+            data["deblurring"] = deblurring
             return Outcome(status, f"{text} The PAN was deblurred: {trial}.", numbers)
         return Outcome(status, f"{text} The PAN was not deblurred: {trial}.", numbers)
 

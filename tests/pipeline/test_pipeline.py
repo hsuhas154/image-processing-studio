@@ -11,6 +11,7 @@ from affine import Affine
 
 from ipstudio.core.config import ConfigError, from_dict
 from ipstudio.core.types import Raster
+from ipstudio.frequency.interference import fit_sinusoids
 from ipstudio.fusion.resolution import Geometry, degrade_to_ms
 from ipstudio.io.raster_io import write_geotiff
 from ipstudio.pipeline import __main__ as cli
@@ -267,6 +268,54 @@ def test_command_line_writes_a_complete_run(product, tmp_path, monkeypatch, caps
     assert again.region.size == 256
     assert (again.region.row, again.region.col) == tuple(record["ms_window"][:2])
     assert cli.main([str(tmp_path / "nowhere")]) == 2
+
+
+STRIPED = (0.31, 0.22)  # cycles per pixel, fine enough to stand out from this small scene
+
+
+@pytest.fixture(scope="module")
+def striped_product(product, tmp_path_factory):
+    """The same product with stripes in its PAN, and a PAN the sensor did not deblur."""
+    folder = tmp_path_factory.mktemp("striped")
+    with rasterio.open(product / "pan.tif") as image:
+        pan, profile = image.read(1).astype(np.float64), image.profile
+    rows, cols = np.indices(pan.shape)
+    stripes = 0.06 * pan[:, 8:].std() * np.cos(2 * np.pi * (STRIPED[0] * rows + STRIPED[1] * cols))
+    pan = np.where(pan > 0, np.round(pan + stripes), 0)
+    with rasterio.open(folder / "pan.tif", "w", **profile) as image:
+        image.write(pan.astype("uint16"), 1)
+    (folder / "ms.tif").write_bytes((product / "ms.tif").read_bytes())
+    sensor = {**SENSOR, "mtf": {"pan": 0.3, "restored": False}}
+    (folder / "sensors.yaml").write_text(yaml.safe_dump({"sensors": {"made_up": sensor}}))
+    return folder, 0.06 * pan[:, 8:].std() * 1e-4
+
+
+def test_whole_scenes_get_the_regions_corrections(striped_product, tmp_path, monkeypatch, capsys):
+    product, amplitude = striped_product
+    region = lambda folder, settings: open_region(folder, settings, product / "sensors.yaml")  # noqa: E731
+    monkeypatch.setattr(cli, "open_region", region)
+    settings = tmp_path / "settings.yaml"
+    settings.write_text(yaml.safe_dump({"corrections": {"deblur": "always"}}))
+    options = ["--size", "256", "--full-scene", "--config", str(settings), "--out", str(tmp_path)]
+    assert cli.main([str(product), *options]) == 0
+    out = capsys.readouterr().out
+    assert "S2 Stripes: corrected" in out and "S3 Blur: corrected" in out
+    record = json.loads(next(tmp_path.glob("*_pipeline_made_up/run.json")).read_text())
+    scene = record["scene"]
+    assert scene["made"] and scene["deblurred"] and "stripes removed" in scene["summary"]
+    np.testing.assert_allclose(scene["stripes"]["frequencies"][0], STRIPED, atol=1e-4)
+    folder = next(tmp_path.glob("*_pipeline_made_up"))
+    with rasterio.open(folder / "products" / "sharpened.tif") as image:
+        piece = image.read()
+    with rasterio.open(folder / "products" / "scene.tif") as image:
+        whole = image.read().astype(np.float64) / 1e4
+    # Inside the region the scene is the region's own product, corrections included.
+    inside = whole[:, 24:536, 24:536]
+    assert np.abs(inside - piece).mean() < 0.03 * piece.std()
+    # And no band of the whole scene keeps the stripes.
+    for band in whole:
+        model = fit_sinusoids(band[:, 8:], [STRIPED], nodata=0.0)
+        assert model.amplitudes()[0, 0] < 0.1 * amplitude
 
 
 def test_the_command_line_repeats_the_settings():

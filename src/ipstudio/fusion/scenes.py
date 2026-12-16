@@ -9,24 +9,34 @@ ordinary block operation, planned and run by the shared engine (:mod:`ipstudio.c
 Two quantities describe the scene as a whole and are measured first, on a sample: the blur between
 PAN and MS (:func:`measure_blur`) and the band statistics (:func:`sample_statistics`). They are
 then fixed, so no seams appear between blocks.
+
+The PAN can be corrected on the way in, with what a region's run decided (:class:`PanCorrection`).
+Stripes are one pattern over the whole scene: their frequencies are refined and their amplitudes
+fitted on the whole PAN (:func:`fit_scene_stripes`), then the pattern is subtracted where each
+block lies (:class:`StripeCorrection`). Deblurring is a Wiener filter whose noise level and scene
+spectrum are fixed beforehand (:class:`DeblurCorrection`), so every block gets the same filter;
+a block reads a margin around itself, wide enough that the result inside does not depend on
+where the block ends.
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Callable, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import ClassVar, Protocol
 
 import numpy as np
 from affine import Affine
-from scipy.ndimage import minimum_filter
+from scipy.ndimage import distance_transform_edt, minimum_filter
 
 from ipstudio.core.blocks import BlockOperation, MemoryModel
 from ipstudio.core.execution import execute
 from ipstudio.core.planning import ExecutionPlan, load_memory_policy, plan_execution
 from ipstudio.core.statistics import MomentsAccumulator
 from ipstudio.features.alignment import align_bands, reach_of
+from ipstudio.frequency.interference import SinusoidModel, fit_sinusoids, refine_frequencies
 from ipstudio.fusion.atrous import levels_for_ratio
 from ipstudio.fusion.pansharpening import METHODS, Prepared, Statistics, apply_method
 from ipstudio.fusion.resolution import (
@@ -40,9 +50,17 @@ from ipstudio.io.block_io import GeoTiffSink, RasterSource
 from ipstudio.io.metadata import resolve_radiometry
 from ipstudio.io.sensors import SensorSpec, find_band_file
 from ipstudio.io.tiling import ms_center_offset
+from ipstudio.restoration.boundaries import MIN_PAD
+from ipstudio.restoration.degradation import Blur
+from ipstudio.restoration.noise import PowerLaw
+from ipstudio.restoration.wiener import wiener_filter
 
 __all__ = [
+    "DeblurCorrection",
+    "PanCorrection",
     "PanMsSource",
+    "StripeCorrection",
+    "fit_scene_stripes",
     "measure_blur",
     "sample_statistics",
     "sharpen_scene",
@@ -52,6 +70,68 @@ __all__ = [
 Window = tuple[int, int, int, int]
 #: Reflectance is stored in integer files multiplied by this.
 REFLECTANCE_SCALE = 10_000.0
+#: Stands for missing PAN pixels while the stripes are fitted (reflectance is never this low).
+_MISSING = -1.0e9
+
+
+class PanCorrection(Protocol):
+    """A correction of the PAN that any block can apply to itself.
+
+    ``reach`` is the margin (PAN pixels) a block must read around itself for its result to be the
+    same as the whole scene's. The call gets the PAN reflectance of a window, where it has data,
+    and the window's position in the scene.
+    """
+
+    reach: int
+
+    def __call__(self, pan: np.ndarray, valid: np.ndarray, window: Window) -> np.ndarray:
+        """Return the corrected PAN of ``window``."""
+        ...
+
+
+@dataclass(frozen=True)
+class StripeCorrection:
+    """Subtract a periodic pattern fitted in scene coordinates (needs no margin)."""
+
+    model: SinusoidModel
+    reach: ClassVar[int] = 0
+
+    def __call__(self, pan: np.ndarray, valid: np.ndarray, window: Window) -> np.ndarray:
+        """Return the PAN without the pattern where ``window`` lies."""
+        return pan - self.model.pattern(window)
+
+
+@dataclass(frozen=True)
+class DeblurCorrection:
+    """Wiener deblurring with a fixed noise level and scene spectrum.
+
+    Fixing both (measured once, on a region) gives every block the same transfer function. The
+    margin is the one the Wiener filter pads an image with, beyond which its kernel is negligible.
+    """
+
+    blur: Blur
+    noise_sigma: float
+    spectrum: PowerLaw
+
+    @property
+    def reach(self) -> int:
+        """Margin a block reads around itself (PAN pixels)."""
+        return max(MIN_PAD, 4 * self.blur.reach)
+
+    def __call__(self, pan: np.ndarray, valid: np.ndarray, window: Window) -> np.ndarray:
+        """Return the deblurred PAN of ``window``.
+
+        Missing pixels are filled from their nearest valid neighbour first, so the edge of the
+        data does not ring like a cliff; they stay missing in the result.
+        """
+        if not valid.any():
+            return pan
+        if not valid.all():
+            nearest = distance_transform_edt(~valid, return_distances=False, return_indices=True)
+            pan = pan[tuple(nearest)]
+        return wiener_filter(
+            pan, self.blur, noise_sigma=self.noise_sigma, signal_spectrum=self.spectrum
+        )
 
 
 class PanMsSource:
@@ -96,6 +176,7 @@ class PanMsSource:
         offset = ms_center_offset(self.transform, ms_transform, ratio)
         self.geometry = Geometry(ratio, offset, sigma)
         self.band_shifts: list[tuple[float, float]] = [(0.0, 0.0)] * ms.n_bands
+        self.pan_corrections: list[PanCorrection] = []
 
     @classmethod
     def open(cls, product_dir: str | Path, sensor: SensorSpec) -> PanMsSource:
@@ -124,7 +205,23 @@ class PanMsSource:
         self.geometry = replace(self.geometry, sigma=sigma)
 
     def read_pan(self, window: Window) -> tuple[np.ndarray, np.ndarray]:
-        """PAN reflectance in a window of the common scene, and where it has data."""
+        """PAN reflectance in a window of the common scene, corrected, and where it has data."""
+        if not self.pan_corrections:
+            return self.read_pan_as_delivered(window)
+        reach = sum(c.reach for c in self.pan_corrections)
+        row, col, height, width = window
+        top, left = min(reach, row), min(reach, col)
+        bottom = min(reach, self.shape[0] - row - height)
+        right = min(reach, self.shape[1] - col - width)
+        wide = (row - top, col - left, height + top + bottom, width + left + right)
+        pan, valid = self.read_pan_as_delivered(wide)
+        for correction in self.pan_corrections:
+            pan = correction(pan, valid, wide)
+        cut = (slice(top, top + height), slice(left, left + width))
+        return pan[cut], valid[cut]
+
+    def read_pan_as_delivered(self, window: Window) -> tuple[np.ndarray, np.ndarray]:
+        """PAN reflectance in a window of the common scene, uncorrected, and where it has data."""
         row, col, height, width = window
         at = (row + self._pan_start[0], col + self._pan_start[1], height, width)
         data = np.atleast_3d(self.pan.read(at))
@@ -207,6 +304,48 @@ class PanMsSource:
         self.close()
 
 
+class _DeliveredPan:
+    """The scene's uncorrected PAN as a block source, missing pixels marked ``_MISSING``."""
+
+    def __init__(self, source: PanMsSource) -> None:
+        self._source = source
+
+    @property
+    def shape(self) -> tuple[int, int]:
+        """``(height, width)`` of the common scene."""
+        return self._source.shape
+
+    def read(self, window: Window) -> np.ndarray:
+        """Return the PAN of ``window``."""
+        pan, valid = self._source.read_pan_as_delivered(window)
+        pan[~valid] = _MISSING
+        return pan
+
+
+def fit_scene_stripes(
+    source: PanMsSource,
+    frequencies: Sequence[tuple[float, float]],
+    *,
+    region_side: int,
+    workers: int = 4,
+) -> SinusoidModel:
+    """Fit the stripes found on a region of ``region_side`` PAN pixels to the whole scene.
+
+    A frequency off by a fraction of a region's frequency step drifts by whole periods across
+    a scene many times larger, so each one is refined first on the whole PAN, searched over about
+    one step of the region. Then the amplitudes and phases are fitted in scene coordinates. The
+    three refinements and the fit read the PAN once each.
+    """
+    pan = _DeliveredPan(source)
+    span = max(1.0, max(source.shape) / max(region_side, 1))
+    # Grid points half a scene step apart, so the first search cannot step over the peak.
+    points = max(17, 4 * math.ceil(span) + 1)
+    refined = refine_frequencies(
+        pan, frequencies, span_bins=span, points=points, nodata=_MISSING, workers=workers
+    )
+    return fit_sinusoids(pan, refined, nodata=_MISSING, workers=workers)
+
+
 def _spread_windows(shape: tuple[int, int], side: int, count: int) -> list[Window]:
     """About ``count`` windows on a regular grid over the scene."""
     side = min(side, *shape)
@@ -279,20 +418,41 @@ def sharpen_scene(
     strength: float = 1.0,
     sigma: float | None = None,
     band_shifts: Sequence[tuple[float, float]] | None = None,
+    stripes: Sequence[tuple[float, float]] | None = None,
+    region_side: int = 0,
+    deblur: DeblurCorrection | None = None,
     started: Callable[[PanMsSource, ExecutionPlan], None] | None = None,
     progress: Callable[[int, int], None] | None = None,
+    note: Callable[[str], None] | None = None,
 ) -> dict[str, object]:
     """Sharpen a whole delivered scene into a GeoTIFF, within the project's memory policy.
 
     Reflectances are stored as 16-bit integers multiplied by ``REFLECTANCE_SCALE``, 0 marking
     missing data. ``sigma`` is the blur between PAN and MS in PAN pixels (measured on the scene by
-    default); ``band_shifts`` are displacements ``(dy, dx)`` in MS pixels to undo. ``started`` is
-    told the opened source and the execution plan before the long part begins. Returns a record
-    of the run.
+    default); ``band_shifts`` are displacements ``(dy, dx)`` in MS pixels to undo.
+
+    The PAN is corrected first when asked: ``stripes`` are the frequencies (cycles per pixel) of a
+    pattern found on a region of ``region_side`` PAN pixels, refitted to the whole scene; then
+    ``deblur`` is applied. ``sigma`` should then be the blur measured after the corrections.
+
+    ``started`` is told the opened source and the execution plan before the long part begins,
+    and ``note`` gets one line about each step before it. Returns a record of the run.
     """
+    tell = note or (lambda line: None)
     with PanMsSource.open(product_dir, sensor) as source:
         if band_shifts is not None:
             source.band_shifts = [(float(dy), float(dx)) for dy, dx in band_shifts]
+        stripe_record = None
+        if stripes:
+            tell("fitting the stripes to the whole PAN (four passes over it)")
+            model = fit_scene_stripes(source, stripes, region_side=region_side)
+            source.pan_corrections.append(StripeCorrection(model))
+            stripe_record = {
+                "frequencies": [list(f) for f in model.frequencies],
+                "amplitudes": model.amplitudes()[0].tolist(),
+            }
+        if deblur is not None:
+            source.pan_corrections.append(deblur)
         source.set_blur(sigma or measure_blur(source))
         operation = sharpening_operation(
             method,
@@ -301,13 +461,14 @@ def sharpen_scene(
             strength=strength,
             scale=REFLECTANCE_SCALE,
         )
-        # Reading a block also holds the PAN, the MS pixels and the resampling's copies.
+        # Reading a block also holds the PAN, the MS pixels and the resampling's copies, and a
+        # deblurred PAN its padded complex spectrum.
         plan = plan_execution(
             source.shape,
             source.n_bands,
             operation,
             load_memory_policy(),
-            read_bytes_per_pixel=8.0 * 3 * source.n_bands,
+            read_bytes_per_pixel=8.0 * 3 * source.n_bands + (64.0 if deblur else 0.0),
         )
         if started:
             started(source, plan)
@@ -328,6 +489,8 @@ def sharpen_scene(
             "blur_pan_px": round(source.geometry.sigma, 4),
             "grid_offset_pan_px": list(source.geometry.offset),
             "band_shifts_ms_px": [list(s) for s in source.band_shifts],
+            "stripes": stripe_record,
+            "deblurred": deblur is not None,
             "bands": list(source.band_names),
             "shape": list(source.shape),
             "reflectance_scale": REFLECTANCE_SCALE,
