@@ -11,12 +11,13 @@ with reference and no-reference quality metrics. Every algorithm is also usable 
 through a Streamlit interface or as a plain Python function.
 
 The emphasis is on implementing the mathematics directly rather than treating library calls as
-black boxes.
+black boxes. It works with SPOT 6/7, Pleiades Neo, Landsat 7/8/9 and Sentinel-2 products, and on
+whole scenes of any size in bounded memory.
 
-> **Status:** under active development. Available now: multi-sensor input (SPOT 6/7, Pleiades
-> Neo, Landsat 7/8/9, Sentinel-2), full-scene block processing in bounded memory, Fourier and
-> spatial filtering, restoration, features and co-registration, image fusion,
-> pan-sharpening, and the analysis-ready pipeline that joins them.
+**Documentation:** [methodology](docs/methodology.md) (what each stage does and why),
+[experiments](docs/experiments.md) (the studies behind every choice, with their numbers),
+[algorithm notes](docs/algorithm_notes.md) (the mathematics), and the
+[pipeline reports](docs/reports/README.md) of the four sensors.
 
 ## The analysis-ready pipeline
 
@@ -35,8 +36,23 @@ python -m ipstudio.pipeline data/raw/landsat8_la_crau_2024 --window 1993 4326 --
 python -m ipstudio.pipeline data/raw/sentinel2_l1c_la_crau_2024 --window 3153 3256 --damage-test
 ```
 
-Eight stages turn a delivered product into sharp, measured reflectances: inspect, remove stripes,
-deblur, align, sharpen, present, use, score. Three ideas hold it together:
+Eight stages turn a delivered product into sharp, measured reflectances:
+
+```mermaid
+flowchart LR
+    P[PAN + MS product] --> S1[S1 Inspect]
+    S1 --> S2[S2 Stripes]
+    S2 --> S3[S3 Blur]
+    S3 --> S4[S4 Align]
+    S4 --> S5[S5 Sharpen]
+    S5 --> S7[S7 Use]
+    S5 --> S8[S8 Score]
+    S5 -.-> S6[S6 Present]
+    S6 -.-> PIC[Picture, for people only]
+    S8 --> OUT[Sharpened bands, NDVI, report]
+```
+
+Three ideas hold it together:
 
 * **Measure first, then correct.** Each correction acts only when its own measurement asks for it, and
   the report says what was found either way. For good data the right answer is to change nothing.
@@ -55,10 +71,11 @@ deblur, align, sharpen, present, use, score. Three ideas hold it together:
 ERGAS is the relative error over all bands (0 is best): the first two columns against the known answer
 of a degraded copy, the last two against the undamaged result. Every run writes the sharpened bands,
 an NDVI map, a picture, all scores, its settings and a report with figures. `--full-scene` adds the
-whole scene. The sensor names above open the [reports](docs/reports/README.md) of these runs. The
-app's Pipeline page runs the same chain on a region you choose.
+whole scene, with the stripe removal and deblurring the region needed. The sensor names above open
+the [reports](docs/reports/README.md) of these runs; [methodology.md](docs/methodology.md) explains
+each stage. The app's Pipeline page runs the same chain on a region you choose.
 
-## What works so far
+## Techniques
 
 **Fourier-domain processing** (`ipstudio.frequency`)
 
@@ -106,7 +123,7 @@ app's Pipeline page runs the same chain on a region you choose.
   offset between their grids is honoured.
 * Scored by Wald's protocol (ERGAS, SAM, Q, detail, NDVI error) and at full resolution (QNR,
   detail, consistency). On ten windows per product, the matched filter with regression gains has
-  the lowest ERGAS on all four sensors.
+  the lowest ERGAS on all four sensors ([experiments.md](docs/experiments.md#pan-sharpening-which-method-on-which-sensor)).
 
 **Full scenes** (`ipstudio.core.blocks`, `ipstudio.io.block_io`)
 
@@ -147,13 +164,33 @@ Every page can save its settings as YAML, and the Pipeline page reads them back.
 [05 Feature extraction](notebooks/05_feature_extraction.ipynb),
 [06 Image fusion](notebooks/06_image_fusion.ipynb),
 [07 Pan-sharpening](notebooks/07_pan_sharpening.ipynb) and
-[08 Analysis-ready pipeline](notebooks/08_analysis_ready_pipeline.ipynb).
+[08 Analysis-ready pipeline](notebooks/08_analysis_ready_pipeline.ipynb). They run on the tiles
+in `data/processed`; `python scripts/run_notebooks.py` reruns them all from a clean kernel.
+
+**Studies**: `scripts/*_study.py` compare the methods of each part on all four sensors; their
+questions, results and conclusions are in [docs/experiments.md](docs/experiments.md).
 
 ## Installation
 
 ```bash
 conda env create -f environment.yml
 conda activate image-processing-studio
+```
+
+Or with Docker, which needs no Python setup. The image holds the code only; the data folder is
+mounted when the container starts:
+
+```bash
+docker build -t image-processing-studio .
+docker run --rm -p 8501:8501 -v "$PWD/data:/data" image-processing-studio
+```
+
+The app is then at http://localhost:8501. Any command runs in the container the same way, for
+example the pipeline:
+
+```bash
+docker run --rm -v "$PWD/data:/data" -v "$PWD/experiments/results:/app/experiments/results" \
+    image-processing-studio python -m ipstudio.pipeline /data/raw/<product> --damage-test
 ```
 
 ## Preparing data

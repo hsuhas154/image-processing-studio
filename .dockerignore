@@ -1,0 +1,22 @@
+# Only the code goes into the image: no data, no results, no local or editor files.
+.git
+.gitignore
+.dockerignore
+Dockerfile
+**/__pycache__
+**/*.py[cod]
+**/.ipynb_checkpoints
+.pytest_cache
+.ruff_cache
+.vscode
+.idea
+*Zone.Identifier
+
+data
+experiments
+notebooks
+tests
+docs
+screenshots-to-inspect
+PLAN.md
+Project_3.pdf
