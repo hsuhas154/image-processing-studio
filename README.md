@@ -38,19 +38,7 @@ python -m ipstudio.pipeline data/raw/sentinel2_l1c_la_crau_2024 --window 3153 32
 
 Eight stages turn a delivered product into sharp, measured reflectances:
 
-```mermaid
-flowchart LR
-    P[PAN + MS product] --> S1[S1 Inspect]
-    S1 --> S2[S2 Stripes]
-    S2 --> S3[S3 Blur]
-    S3 --> S4[S4 Align]
-    S4 --> S5[S5 Sharpen]
-    S5 --> S7[S7 Use]
-    S5 --> S8[S8 Score]
-    S5 -.-> S6[S6 Present]
-    S6 -.-> PIC[Picture, for people only]
-    S8 --> OUT[Sharpened bands, NDVI, report]
-```
+![The eight stages: S1 to S5 in a row, then the measured branch (S7 Use, S8 Score) and the display-only branch (S6 Present)](docs/pipeline.svg)
 
 Three ideas hold it together:
 
