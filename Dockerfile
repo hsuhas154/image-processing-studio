@@ -27,9 +27,18 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# The rasterio wheels bundle GDAL with the JP2OpenJPEG driver that SPOT and Pleiades files need.
+# The rasterio wheels bundle GDAL with the JP2OpenJPEG driver that SPOT and Pleiades files need,
+# but load the XML parser (expat) from the system, which the slim image leaves out.
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends libexpat1 \
+    && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt ./
 RUN pip install -r requirements.txt
+# Fail the build, not the app, if a library cannot load or GDAL cannot read JP2 files.
+RUN python -c "import cv2, matplotlib, pywt, rasterio, scipy, skimage, streamlit; \
+    drivers = rasterio.Env().__enter__().drivers(); \
+    assert 'JP2OpenJPEG' in drivers, 'GDAL has no JP2 driver'; \
+    print('libraries load; GDAL', rasterio.__gdal_version__, 'reads JP2')"
 
 # The code runs from source, so configs/ and experiments/ sit where the code expects them.
 COPY pyproject.toml README.md LICENSE ./
