@@ -293,6 +293,9 @@ undamaged result.
 * **When there is damage, the same stages find and repair it.** In every run the stripes were
   found (amplitude 8.05 to 8.40% for the 8% added) and removed, the displaced band was the one
   moved back, and the error against the undamaged result fell by a factor of 8 to 11.
-* **Sharpening helps matching, not vegetation indices.** SIFT finds 79% of the right answer's
-  keypoints in the sharpened Pleiades Neo region against 10% in the interpolated one; the NDVI
-  error is 0.058 against 0.043. Added detail is not spectral information.
+* **Sharpening always helps matching; for vegetation indices it depends on the sensor.** SIFT
+  finds more of the right answer's keypoints after sharpening on every sensor (Pleiades Neo 79%
+  against 10%, SPOT 6 48% against 2%). The NDVI error falls on SPOT 6 (0.037 against 0.050) and
+  Landsat 8 (0.024 against 0.038) but rises on Pleiades Neo (0.058 against 0.043); the
+  pan-sharpening study's ten windows per sensor agree. Proportional gains leave NDVI exactly as
+  interpolated, since the factor they apply to every band cancels in the ratio.

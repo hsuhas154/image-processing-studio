@@ -174,13 +174,16 @@ it. It is for display only, written as a PNG, and lives in the visual branch.
 Sharpening is for something. On a degraded copy whose right answer is the delivered MS image,
 two downstream uses are scored with and without sharpening:
 
-* **matching**: the share of SIFT keypoints of the right answer found again (Pleiades Neo: 79%
-  sharpened, 10% interpolated);
+* **matching**: the share of SIFT keypoints of the right answer found again. Sharpening helps on
+  every sensor (Pleiades Neo: 79% sharpened, 10% interpolated);
 * **vegetation**: the mean error of NDVI, $(\mathrm{NIR} - \mathrm{red}) / (\mathrm{NIR} +
-  \mathrm{red})$. Here sharpening does not help: on Pleiades Neo the error is 0.058 sharpened
-  and 0.043 interpolated. Added detail is not spectral information, and a ratio of two bands
-  amplifies small differences in their detail. NDVI is best computed from the MS bands and
-  only displayed at the PAN's resolution.
+  \mathrm{red})$. Here the answer depends on the sensor, which is why it is measured. Sharpening
+  lowers the error on SPOT 6 (0.037 against 0.050 interpolated) and Landsat 8 (0.024 against
+  0.038) but raises it on Pleiades Neo (0.058 against 0.043), where the detail the PAN gives red
+  and near infrared differs from the detail those bands really have, and a ratio of two bands
+  amplifies such differences. Sentinel-2's NDVI comes from bands delivered at full resolution.
+  Proportional gains leave NDVI exactly as interpolated: they multiply every band of a pixel by
+  the same factor, which cancels in the ratio.
 
 ### S8 Score
 
@@ -241,8 +244,9 @@ side. Published runs for the four sensors are in [docs/reports](reports/README.m
 
 ## Limits
 
-* **Sharpening adds detail, not spectral information.** Values derived from band ratios (NDVI)
-  are no better sharpened than interpolated.
+* **Sharpening adds detail, not spectral information.** Whether a band ratio such as NDVI gets
+  better or worse depends on how well the PAN's detail matches each band's; S7 measures it for
+  every run rather than assuming either.
 * **Reduced-resolution scores assume scale invariance.** A method's rank at the lower scale is
   taken to hold at the full one; the full-resolution checks are there because it may not.
 * **Pleiades Neo is in sensor geometry.** Its PAN and MS images are registered to each other,
